@@ -65,3 +65,7 @@ spring:
               uri: lb://order-query
               predicates:
                 - Path=/api/query/orders,/api/query/orders/**
+            - id: analytics-service
+              uri: lb://analytics-service
+              predicates:
+                - Path=/api/query/analytics/**

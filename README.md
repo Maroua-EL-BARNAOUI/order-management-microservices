@@ -18,6 +18,7 @@
 - [Q5 — Inventory-Service](#q5--inventory-service)
 - [Q6 — Order-Service](#q6--order-service)
 - [Q7 — Config, Eureka et Gateway](#q7--config-eureka-et-gateway)
+- [Q8 — Real-Time Data Analytics](#q8--real-time-data-analytics)
 
 ## Couverture des 11 questions
 
@@ -30,7 +31,7 @@
 | Q5 — Inventory-Service | Fait | Catégories et produits en CQRS, contrôle des stocks, 16 tests d'agrégats et API vérifiée |
 | Q6 — Order-Service | Fait | Création et cycle de vie, requêtes Axon, projection des lignes et 14 tests d'agrégat |
 | Q7 — Config, Eureka et Gateway | Fait | Configuration native des neuf applications, huit clients Eureka, six routes et parcours HTTP vérifiés |
-| Q8 — Real-Time Data Analytics | Non fait | Topologie Kafka Streams, REST et SSE à venir |
+| Q8 — Real-Time Data Analytics | Fait | Fenêtres Kafka Streams de 5 s, flux SSE, historique REST et reprise de publication vérifiés |
 | Q9 — Frontend Angular | Non fait | Interface de gestion et tableau de bord à venir |
 | Q10 — Sécurité OAuth2 / OIDC | Non fait | Realm Keycloak et validation JWT à venir |
 | Q11 — Déploiement Docker | Non fait | Dockerfiles et Compose complet à venir |
@@ -80,7 +81,7 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | `order-command/`, `order-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des commandes |
 | `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP |
 | `config-repo/` | Configuration Spring commune et fichiers propres à chaque application |
-| `analytics-service/` | Calcul de fenêtres Kafka Streams et API de consultation, prévus en Q8 |
+| `analytics-service/`, `scripts/New-AnalyticsOrders.ps1` | Agrégation par fenêtres, API REST et SSE, générateur de commandes de démonstration |
 | `frontend/` | Application Angular, prévue en Q9 |
 
 ## Q1 — Architecture technique
@@ -726,3 +727,68 @@ Démarrer ensuite les six applications des Q4 à Q6 avec les mots de passe MySQL
 ![Configurations natives, destinations des six routes et statut des clients Eureka relevés par PowerShell](docs/img/q7-config-routes.png)
 
 ![Parcours REST et prérequêtes CORS effectués sur le Gateway](docs/img/q7-gateway-api.png)
+
+## Q8 — Real-Time Data Analytics
+
+### Publication des commandes créées
+
+Lors de la projection d'un `OrderCreatedEvent`, `order-query` enregistre la commande et son message dans `order_outbox`, au sein de la même transaction MySQL. Un traitement planifié envoie les messages à `orders.created` avec l'UUID de commande comme clé et la date de création comme horodatage Kafka. Il efface les entrées après acquittement du broker. Une erreur laisse les entrées prêtes à être reprises. Le replay Axon reconstruit les commandes projetées sans remettre leurs messages dans la file. Les commandes antérieures à la mise en place de cette file restent consultables dans Order Query.
+
+Le contrat `OrderCreatedMessage` contient uniquement l'identifiant, la date et le total de la commande. La date est encodée en secondes Unix, avec une fraction de seconde si nécessaire. Kafka Streams déduplique les envois répétés sur la clé et la date de création, avec un store conservé une heure. `exactly_once_v2` coordonne les offsets, les écritures d'état et les publications à l'intérieur de Kafka Streams. [Garanties de traitement Kafka Streams](https://kafka.apache.org/39/streams/core-concepts/)
+
+### Fenêtres et résultats
+
+La fenêtre est fixe et non chevauchante. Les événements sont affectés par date de création UTC à des intervalles de cinq secondes `[début, fin)`. Le délai de grâce de 30 secondes s'applique au temps des événements. Le store `order-totals-by-window` conserve le nombre de commandes et la somme de leurs montants en `BigDecimal`. [Fenêtres Kafka Streams](https://kafka.apache.org/39/javadoc/org/apache/kafka/streams/kstream/TimeWindows.html)
+
+```java
+.groupBy((key, order) -> GROUP_KEY, Grouped.with(Serdes.String(), orderJson))
+.windowedBy(TimeWindows.ofSizeAndGrace(WINDOW_SIZE, GRACE))
+.aggregate(OrderTotals::empty, (key, order, totals) -> totals.add(order.total()),
+        Materialized.<String, OrderTotals, WindowStore<Bytes, byte[]>>as(WINDOW_STORE)
+                .withKeySerde(Serdes.String()).withValueSerde(aggregateJson)
+                .withRetention(RETENTION))
+```
+
+Chaque mise à jour est publiée en JSON sur `orders.analytics.windows`, avec le début de fenêtre comme clé. Le topic compacté conserve la dernière valeur pour chaque clé dans la période de rétention configurée. La lecture d'Analytics reconstitue les 60 dernières fenêtres à partir des messages validés par Kafka. Le client SSE reçoit cet historique, puis les mises à jour nommées `window`. Plusieurs mises à jour d'une même fenêtre partagent le même `windowStart`. Une fenêtre sans commande ne produit aucun message.
+
+| Méthode et endpoint via Gateway | Résultat |
+| --- | --- |
+| `GET /api/query/analytics/windows?limit=20` | Fenêtres récentes en JSON, par date décroissante. Limite autorisée de 1 à 60 |
+| `GET /api/query/analytics/stream` | Flux `text/event-stream` avec `windowStart`, `windowEnd`, `count` et `total` |
+
+Les deux topics sont créés au démarrage d'Analytics avec une partition et une réplique pour le broker local. Analytics écoute sur `8087`, charge sa configuration via Config Service et publie son enregistrement dans Eureka. Le Gateway découvre sa route `lb://analytics-service` sous `/api/query/analytics/**`.
+
+### Démarrage local et génération
+
+Démarrer l'infrastructure des Q3 et Q7 et lancer les applications du parcours de commande. Depuis la racine du projet, démarrer Kafka puis Analytics dans un terminal PowerShell. Le JAR est produit par le `mvn clean verify` de la Q7.
+
+```powershell
+docker compose up -d --wait kafka
+java -jar .\analytics-service\target\analytics-service-0.1.0-SNAPSHOT.jar
+```
+
+`KAFKA_BOOTSTRAP_SERVERS` surcharge l'adresse Kafka pour Analytics et Order Query. `ANALYTICS_STATE_DIR` permet de déplacer l'état local de Streams. Attendre [la santé de la topologie](http://localhost:8087/actuator/health) et la présence d'Analytics dans [Eureka](http://localhost:8761/). Connecter le flux SSE dans un second terminal.
+
+```powershell
+curl.exe -N http://localhost:8080/api/query/analytics/stream
+```
+
+Utiliser l'identifiant d'un client et celui d'un produit disponible. Le générateur appelle l'API de création et affiche les UUID renvoyés. Adapter les variables aux données de test existantes.
+
+```powershell
+.\scripts\New-AnalyticsOrders.ps1 -CustomerId $customerId -ProductId $productId -Count 12 -DelayMilliseconds 1200
+Invoke-RestMethod 'http://localhost:8080/api/query/analytics/windows?limit=20'
+```
+
+### Validation et captures
+
+- `mvn clean verify` a réussi avec 36 tests. `TopologyTestDriver` a vérifié le calcul exact des montants, la frontière à cinq secondes, la déduplication, la mise à jour d'une fenêtre par une arrivée tardive admissible et le rejet d'un événement hors délai de grâce.
+- Dix commandes à 35,82, toutes créées via le Gateway sur le port `8080`, ont donné trois fenêtres de 4, 5 et 1 commandes, soit 143,28, 179,10 et 35,82. Les mêmes résultats ont été lus sur `orders.analytics.windows`, en SSE et dans la réponse REST. Une limite de 61 a renvoyé `400`.
+- Pendant l'arrêt du broker Kafka, une nouvelle commande a reçu `201` et sa projection était disponible avec un message en attente dans `order_outbox`. Après redémarrage du broker, cette entrée a été retirée et la fenêtre attendue est apparue. Après un redémarrage distinct d'Analytics, les quatre fenêtres REST d'avant l'arrêt ont été retrouvées à l'identique.
+- Kafka Streams a signalé sous Windows qu'il ne pouvait pas modifier les permissions de son répertoire d'état. Les stores se sont ouverts et la topologie a atteint l'état `RUNNING`. Le relevé après redémarrage indiquait 0,59 Gio libres sur l'hôte avec huit applications Spring et les trois conteneurs d'infrastructure. Le dashboard Angular reste à valider en Q9.
+
+![Topics Kafka et messages JSON lus après le scénario de création](docs/img/q8-kafka-topics.png)
+
+![Messages SSE et réponses REST correspondant aux mêmes fenêtres](docs/img/q8-sse-rest.png)
+
+![Message conservé dans la file MySQL pendant la panne puis publié après reprise de Kafka](docs/img/q8-outbox-retry.png)
