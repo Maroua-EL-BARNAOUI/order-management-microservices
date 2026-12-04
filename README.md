@@ -15,6 +15,7 @@
 - [Q2 — Diagrammes de classes](#q2--diagrammes-de-classes)
 - [Q3 — Axon Server, Kafka et MySQL](#q3--axon-server-kafka-et-mysql)
 - [Q4 — Customer-Service](#q4--customer-service)
+- [Q5 — Inventory-Service](#q5--inventory-service)
 
 ## Couverture des 11 questions
 
@@ -24,7 +25,7 @@
 | Q2 — Diagrammes de classes | Fait | Modèle métier, agrégats et messages, séquence de création |
 | Q3 — Axon Server, Kafka et MySQL | Fait | Compose partiel, contrôle gRPC Axon, aller-retour Kafka et isolation MySQL |
 | Q4 — Customer-Service | Fait | Deux JAR, API REST, cinq tests d'agrégat et replay MySQL vérifié |
-| Q5 — Inventory-Service | Non fait | Catégories, produits et stock à venir |
+| Q5 — Inventory-Service | Fait | Catégories et produits en CQRS, contrôle des stocks, 16 tests d'agrégats et API vérifiée |
 | Q6 — Order-Service | Non fait | Cycle de vie et validation distribuée des commandes à venir |
 | Q7 — Config, Eureka et Gateway | Non fait | Services Spring Cloud à venir |
 | Q8 — Real-Time Data Analytics | Non fait | Topologie Kafka Streams, REST et SSE à venir |
@@ -69,11 +70,11 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | Répertoire ou fichier | Rôle |
 | --- | --- |
 | `pom.xml` | Parent Maven `order-management-microservices` |
-| `common-api/` | Contrats partagés des clients et énumérations `ProductStatus` et `OrderStatus` |
+| `common-api/` | Contrats partagés des clients, du catalogue et énumération `OrderStatus` |
 | `docs/img/` | Rendus des diagrammes et captures d'exécution |
 | `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Infrastructure Q3 et initialisation des schémas |
 | `customer-command/`, `customer-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des clients |
-| `inventory-command/`, `inventory-query/` | Écriture et lecture du catalogue, prévues en Q5 |
+| `inventory-command/`, `inventory-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture du catalogue |
 | `order-command/`, `order-query/` | Écriture et lecture des commandes, prévues en Q6 |
 | `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP, prévus en Q7 |
 | `analytics-service/` | Calcul de fenêtres Kafka Streams et API de consultation, prévus en Q8 |
@@ -512,3 +513,83 @@ Les deux applications acceptent `AXON_SERVER` pour surcharger l'adresse gRPC. La
 ![Réponses HTTP réelles et vérification du QueryGateway depuis un processus distinct](docs/img/q4-customer-api.png)
 
 ![Vérification de l'état après redémarrage et reconstruction de la ligne de lecture MySQL](docs/img/q4-mysql-replay.png)
+
+## Q5 — Inventory-Service
+
+### Agrégats et règles
+
+`inventory-command` fonctionne sur le port 8083. Il gère deux agrégats (**Category** et **Product**). `CategoryAggregate` traite `CreateCategoryCommand` et émet `CategoryCreatedEvent`. `ProductAggregate` traite la création, la modification des détails, le changement d'état et l'ajustement du stock. Il publie un événement propre à chaque opération.
+
+Pour valider la catégorie, le côté Command charge son agrégat dans le dépôt Axon à partir de l'Event Store. Une catégorie fraîchement créée peut donc être référencée avant que sa projection soit disponible. Un UUID inexistant ou appartenant à un autre type d'agrégat est refusé. [Dépôts d'agrégats Axon](https://docs.axoniq.io/axon-framework-reference/4.13/axon-framework-commands/configuration/)
+
+Le prix est strictement positif et stocké avec deux décimales au plus. Le stock est un entier positif ou nul. L'arrivée à zéro produit l'état `OUT_OF_STOCK` lors de la création ou d'un ajustement. Le réapprovisionnement d'un produit en rupture rétablit `AVAILABLE`. Une modification d'état peut définir `IN_PRODUCTION` ou `DISCONTINUED`. Un produit ne peut être forcé en `AVAILABLE` à zéro, ni en `OUT_OF_STOCK` quand son stock est positif. Un ajustement qui rendrait le stock négatif ou dépasserait la plage d'un entier Java est refusé.
+
+```java
+var updatedStatus = status;
+if (adjusted == 0) {
+    updatedStatus = OUT_OF_STOCK;
+} else if (status == OUT_OF_STOCK) {
+    updatedStatus = AVAILABLE;
+}
+apply(new ProductStockAdjustedEvent(id, (int) adjusted, updatedStatus));
+```
+
+### Projections et API
+
+`inventory-query` fonctionne sur le port 8084. Le groupe de suivi `inventory-projection` projette les événements Axon dans `inventory_db.categories` et `inventory_db.products`. Chaque produit est rattaché par une association JPA plusieurs-à-un et une clé étrangère `fk_products_category`. Les deux applications communiquent via Axon Server.
+
+| Méthode et route | Résultat |
+| --- | --- |
+| `POST /api/command/categories` | Crée la catégorie, renvoie `201` et son identifiant |
+| `POST /api/command/products` | Crée le produit avec `name`, `price`, `categoryId`, `stockQuantity` et `status`, renvoie `201` |
+| `PUT /api/command/products/{id}` | Modifie `name`, `price` et `categoryId`, renvoie `204` |
+| `PATCH /api/command/products/{id}/status` | Modifie `status`, renvoie `204` |
+| `PATCH /api/command/products/{id}/stock` | Applique le `delta` signé, renvoie `204` |
+| `GET /api/query/categories` et `GET /api/query/categories/{id}` | Liste triée ou détail de la catégorie |
+| `GET /api/query/products` et `GET /api/query/products/{id}` | Liste triée ou détail du produit |
+| `GET /api/query/categories/{id}/products` | Produits de la catégorie, ou liste vide si aucun produit ne correspond |
+
+Les validations d'écriture renvoient `400`. Un produit introuvable à la modification, ou un produit ou une catégorie introuvable à la lecture par identifiant, renvoie `404`. Les listes sont triées par nom puis UUID. La requête Axon `GetProductByIdQuery` renvoie un `ProductDto` contenant notamment le prix, le stock et l'état dont la Q6 aura besoin.
+
+### Lancement local
+
+Depuis la racine, démarrer Axon et MySQL, puis construire les deux JAR.
+
+```powershell
+docker compose up -d --wait axonserver mysql
+mvn -B -ntp clean verify
+```
+
+Lancer Command dans un terminal PowerShell.
+
+```powershell
+java -jar .\inventory-command\target\inventory-command-0.1.0-SNAPSHOT.jar
+```
+
+Dans un second terminal, charger le mot de passe du compte `inventory_app` depuis le fichier `.env` local et lancer Query.
+
+```powershell
+$setting = Get-Content .env | Where-Object { $_ -match '^MYSQL_INVENTORY_PASSWORD=' } | Select-Object -First 1
+$env:MYSQL_INVENTORY_PASSWORD = $setting.Split('=', 2)[1]
+java -jar .\inventory-query\target\inventory-query-0.1.0-SNAPSHOT.jar
+```
+
+Les deux services acceptent la variable `AXON_SERVER`. Le service Query accepte `INVENTORY_JDBC_URL`. Les descriptions OpenAPI sont accessibles sur les deux ports. [Swagger Command](http://localhost:8083/swagger-ui/index.html) · [Swagger Query](http://localhost:8084/swagger-ui/index.html)
+
+### Validation
+
+- `mvn -o -B -ntp clean verify` a terminé avec 21 tests réussis, dont 2 pour Category et 14 pour Product.
+- En exécution, deux catégories et deux produits ont été créés pendant que le port Query était fermé. Au démarrage de Query, MySQL a projeté les événements et les lectures par liste, identifiant et catégorie ont répondu.
+- Le même produit de test est passé de 5 unités disponibles à 0 en rupture, puis à 3 unités disponibles. Les états `IN_PRODUCTION` et `DISCONTINUED` ont été vérifiés avant un retour à `AVAILABLE`. Les refus couvrent le prix nul, le stock initial négatif, une référence de catégorie invalide, les ajustements hors limites et l'état disponible avec un stock nul.
+- L'Event Store a livré les sept événements du produit, aux séquences 0 à 6. L'événement de séquence 2 contient ensemble le stock zéro et l'état `OUT_OF_STOCK`. Une requête distribuée envoyée depuis une JVM distincte a retrouvé le produit à 149,25, en stock à 3 unités et disponible.
+- La jointure MySQL a confirmé le rattachement du produit modifié à la seconde catégorie. La clé étrangère et le token de suivi ont aussi été vérifiés. Les services Customer et Kafka ont été arrêtés pendant cette validation pour libérer de la mémoire.
+
+### Captures de validation
+
+![Swagger UI des lectures Inventory et du filtre par catégorie](docs/img/q5-inventory-swagger.png)
+
+![Événements du produit de test enregistrés dans Axon Server](docs/img/q5-inventory-axon.png)
+
+![Réponses REST et transitions de stock du produit de test](docs/img/q5-inventory-api.png)
+
+![Tables Inventory, clé étrangère et token de suivi dans MySQL](docs/img/q5-inventory-mysql.png)

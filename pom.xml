@@ -21,6 +21,8 @@
         <module>common-api</module>
         <module>customer-command</module>
         <module>customer-query</module>
+        <module>inventory-command</module>
+        <module>inventory-query</module>
     </modules>
 
     <properties>
