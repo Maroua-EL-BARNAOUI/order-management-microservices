@@ -1,0 +1,15 @@
+server:
+  port: 8085
+
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+
+axon:
+  axonserver:
+    servers: "${AXON_SERVER:localhost:8124}"
+  serializer:
+    general: jackson
+    events: jackson
+    messages: jackson

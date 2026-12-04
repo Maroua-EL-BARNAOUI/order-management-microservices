@@ -1,0 +1,67 @@
+server:
+  port: 8080
+
+eureka:
+  client:
+    fetch-registry: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    gateway:
+      access: read-only
+
+spring:
+  cloud:
+    loadbalancer:
+      cache:
+        enabled: false
+    gateway:
+      server:
+        webflux:
+          globalcors:
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              "[/api/**]":
+                allowed-origins:
+                  - "${FRONTEND_ORIGIN:http://localhost:4200}"
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - OPTIONS
+                allowed-headers:
+                  - Authorization
+                  - Content-Type
+                  - Accept
+                exposed-headers:
+                  - Location
+          routes:
+            - id: customer-command
+              uri: lb://customer-command
+              predicates:
+                - Path=/api/command/customers,/api/command/customers/**
+            - id: customer-query
+              uri: lb://customer-query
+              predicates:
+                - Path=/api/query/customers,/api/query/customers/**
+            - id: inventory-command
+              uri: lb://inventory-command
+              predicates:
+                - Path=/api/command/categories,/api/command/categories/**,/api/command/products,/api/command/products/**
+            - id: inventory-query
+              uri: lb://inventory-query
+              predicates:
+                - Path=/api/query/categories,/api/query/categories/**,/api/query/products,/api/query/products/**
+            - id: order-command
+              uri: lb://order-command
+              predicates:
+                - Path=/api/command/orders,/api/command/orders/**
+            - id: order-query
+              uri: lb://order-query
+              predicates:
+                - Path=/api/query/orders,/api/query/orders/**

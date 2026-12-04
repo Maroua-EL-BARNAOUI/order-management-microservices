@@ -1,0 +1,28 @@
+server:
+  port: 8086
+
+spring:
+  datasource:
+    url: "${ORDER_JDBC_URL:jdbc:mysql://127.0.0.1:3306/order_db}"
+    username: "${MYSQL_ORDER_USER:order_app}"
+    password: "${MYSQL_ORDER_PASSWORD}"
+    hikari:
+      maximum-pool-size: 5
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate.jdbc.time_zone: UTC
+
+axon:
+  axonserver:
+    servers: "${AXON_SERVER:localhost:8124}"
+  serializer:
+    general: jackson
+    events: jackson
+    messages: jackson
+  eventhandling:
+    processors:
+      order-projection:
+        mode: tracking

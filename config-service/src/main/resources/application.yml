@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: config-service
+  profiles:
+    active: native
+  config:
+    import:
+      - "${CONFIG_REPO_LOCATION:file:./config-repo/}application.yml"
+      - "${CONFIG_REPO_LOCATION:file:./config-repo/}config-service.yml"
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: "${CONFIG_REPO_LOCATION:file:./config-repo/}"
+          add-label-locations: false

@@ -17,6 +17,7 @@
 - [Q4 — Customer-Service](#q4--customer-service)
 - [Q5 — Inventory-Service](#q5--inventory-service)
 - [Q6 — Order-Service](#q6--order-service)
+- [Q7 — Config, Eureka et Gateway](#q7--config-eureka-et-gateway)
 
 ## Couverture des 11 questions
 
@@ -28,7 +29,7 @@
 | Q4 — Customer-Service | Fait | Deux JAR, API REST, cinq tests d'agrégat et replay MySQL vérifié |
 | Q5 — Inventory-Service | Fait | Catégories et produits en CQRS, contrôle des stocks, 16 tests d'agrégats et API vérifiée |
 | Q6 — Order-Service | Fait | Création et cycle de vie, requêtes Axon, projection des lignes et 14 tests d'agrégat |
-| Q7 — Config, Eureka et Gateway | Non fait | Services Spring Cloud à venir |
+| Q7 — Config, Eureka et Gateway | Fait | Configuration native des neuf applications, huit clients Eureka, six routes et parcours HTTP vérifiés |
 | Q8 — Real-Time Data Analytics | Non fait | Topologie Kafka Streams, REST et SSE à venir |
 | Q9 — Frontend Angular | Non fait | Interface de gestion et tableau de bord à venir |
 | Q10 — Sécurité OAuth2 / OIDC | Non fait | Realm Keycloak et validation JWT à venir |
@@ -77,7 +78,8 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | `customer-command/`, `customer-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des clients |
 | `inventory-command/`, `inventory-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture du catalogue |
 | `order-command/`, `order-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des commandes |
-| `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP, prévus en Q7 |
+| `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP |
+| `config-repo/` | Configuration Spring commune et fichiers propres à chaque application |
 | `analytics-service/` | Calcul de fenêtres Kafka Streams et API de consultation, prévus en Q8 |
 | `frontend/` | Application Angular, prévue en Q9 |
 
@@ -471,12 +473,7 @@ public void on(CustomerUpdatedEvent event) {
 
 ### Lancement local
 
-Démarrer l'infrastructure et construire les JAR depuis la racine.
-
-```powershell
-docker compose up -d --wait axonserver mysql
-mvn -B -ntp clean verify
-```
+Préparer d'abord l'infrastructure et les JAR en suivant le [démarrage local de la Q7](#démarrage-local-des-services-techniques).
 
 Dans un premier terminal PowerShell, lancer la partie écriture.
 
@@ -554,12 +551,7 @@ Les validations d'écriture renvoient `400`. Un produit introuvable à la modifi
 
 ### Lancement local
 
-Depuis la racine, démarrer Axon et MySQL, puis construire les deux JAR.
-
-```powershell
-docker compose up -d --wait axonserver mysql
-mvn -B -ntp clean verify
-```
+Préparer d'abord l'infrastructure et les JAR en suivant le [démarrage local de la Q7](#démarrage-local-des-services-techniques).
 
 Lancer Command dans un terminal PowerShell.
 
@@ -640,12 +632,7 @@ Une commande invalide ou une référence inconnue renvoie `400`. Un produit indi
 
 ### Lancement local
 
-Démarrer Axon Server et MySQL, construire les JAR et démarrer les applications de lecture Customer et Inventory selon les Q4 et Q5. Pour créer de nouvelles données dans ces deux domaines, lancer aussi leurs applications Command.
-
-```powershell
-docker compose up -d --wait axonserver mysql
-mvn -B -ntp clean verify
-```
+Après le [démarrage local de la Q7](#démarrage-local-des-services-techniques), lancer les applications de lecture Customer et Inventory selon les Q4 et Q5. Pour créer de nouvelles données dans ces deux domaines, lancer aussi leurs applications Command.
 
 Dans un premier terminal PowerShell, démarrer l'application Command.
 
@@ -680,3 +667,62 @@ Les deux applications acceptent `AXON_SERVER`. Query accepte `ORDER_JDBC_URL`. [
 ![Événement de création et événements de statut de la commande livrée dans Axon Server](docs/img/q6-order-axon.png)
 
 ![Commandes, lignes, clé étrangère et token de suivi dans MySQL](docs/img/q6-order-mysql.png)
+
+## Q7 — Config, Eureka et Gateway
+
+### Configuration et découverte
+
+`config-service` utilise le profil `native` et sert les fichiers versionnés de `config-repo/`. Le fichier `application.yml` fournit les réglages communs, puis chaque fichier `<application>.yml` fournit les propriétés propres à l'application. Le serveur lit sa propre configuration dans ce dossier en accès direct pour démarrer avant Eureka. Eureka et les autres applications obtiennent leurs paramètres au démarrage par un import `configserver:` obligatoire. [Backend natif de Spring Cloud Config](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/file-system-backend.html) · [Client Spring Cloud Config](https://docs.spring.io/spring-cloud-config/reference/4.3/client.html)
+
+Eureka fonctionne en mode autonome. Les six applications métier, Config Service et Gateway s'enregistrent auprès de lui. Gateway récupère le registre et utilise Spring Cloud LoadBalancer pour résoudre les noms `lb://` vers les instances. Ce routage prend en charge les appels REST. Les échanges distribués de commandes, d'événements et de requêtes entre les composants métier passent par Axon Server. [Mode autonome d'Eureka](https://docs.spring.io/spring-cloud-netflix/reference/spring-cloud-netflix.html) · [Résolution des routes `lb://`](https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/global-filters.html)
+
+### Routes REST et CORS
+
+| Préfixes sous `/api` | Écriture | Lecture |
+| --- | --- | --- |
+| `/command/customers`, `/query/customers` | `lb://customer-command` | `lb://customer-query` |
+| `/command/categories`, `/command/products`, `/query/categories`, `/query/products` | `lb://inventory-command` | `lb://inventory-query` |
+| `/command/orders`, `/query/orders` | `lb://order-command` | `lb://order-query` |
+
+Chaque route conserve le chemin reçu. L'extrait suivant de `config-repo/gateway-service.yml` montre le prédicat de la route des commandes et de leurs actions.
+
+```yaml
+- id: order-command
+  uri: lb://order-command
+  predicates:
+    - Path=/api/command/orders,/api/command/orders/**
+```
+
+La politique CORS autorise `http://localhost:4200` sur `/api/**` et permet notamment les en-têtes `Authorization` et `Content-Type`. Le point de gestion `/actuator/gateway/routes` expose la configuration des routes en lecture seule. Les applications écoutent par défaut sur la boucle locale à ce stade. [Configuration CORS de Spring Cloud Gateway](https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/cors-configuration.html) · [Point de gestion Gateway](https://docs.spring.io/spring-cloud-gateway/reference/4.3/spring-cloud-gateway-server-webflux/actuator-api.html)
+
+### Démarrage local des services techniques
+
+Depuis la racine du projet, préparer l'infrastructure et construire les JAR.
+
+```powershell
+docker compose up -d --wait axonserver mysql
+mvn -B -ntp clean verify
+```
+
+Lancer chaque JAR depuis la racine dans un terminal distinct, dans cet ordre. Vérifier le premier lien de chaque ligne avant de démarrer le service suivant.
+
+| Service | Commande PowerShell | Vérification |
+| --- | --- | --- |
+| Config Service | `java -jar .\config-service\target\config-service-0.1.0-SNAPSHOT.jar` | [Configuration d'Eureka](http://localhost:8888/discovery-service/default) |
+| Eureka | `java -jar .\discovery-service\target\discovery-service-0.1.0-SNAPSHOT.jar` | [Registre et dashboard](http://localhost:8761/) |
+| Gateway | `java -jar .\gateway-service\target\gateway-service-0.1.0-SNAPSHOT.jar` | [Santé](http://localhost:8080/actuator/health) · [Routes](http://localhost:8080/actuator/gateway/routes) |
+
+Démarrer ensuite les six applications des Q4 à Q6 avec les mots de passe MySQL de `.env` dans les terminaux Query. Attendre l'apparition des instances dans Eureka avant d'envoyer les requêtes REST au Gateway sur `http://localhost:8080`. `CONFIG_REPO_LOCATION` désigne le dossier natif et se termine par `/`. `CONFIG_SERVER_URL` et `EUREKA_URL` permettent de remplacer les deux adresses techniques. `FRONTEND_ORIGIN` permet d'adapter l'origine CORS.
+
+### Validation et captures
+
+- `mvn clean verify` a réussi sur les onze éléments du réacteur Maven avec 35 tests. Les neuf applications démarrées ont répondu `200` et `UP` sur Actuator, avec Axon Server et MySQL sains. Kafka était arrêté pendant ce scénario. Le relevé après démarrage indiquait 1,74 Gio libres sur l'hôte Windows.
+- Config Service a répondu `200` pour les neuf noms d'application. Les fichiers natifs et les ports attendus ont été vérifiés dans les réponses. Eureka a signalé les huit clients `UP` et le Gateway a exposé ses six routes `lb://`.
+- Sur le port `8080`, les créations du client, de la catégorie, du produit et de la commande ont répondu `201`. Les lectures Query ont retrouvé les données attendues. La commande de deux unités à 19,90 avec une remise de 10 % a totalisé 35,82. Le passage à `ACTIVATED` a répondu `204` puis est apparu en lecture. Une tentative de livraison directe a été rejetée avec `409`.
+- La prérequête `OPTIONS` provenant de `http://localhost:4200` a répondu `200` avec les en-têtes CORS attendus. La même prérequête depuis `https://example.test` a répondu `403`. La validation des JWT relève de la Q10.
+
+![Dashboard Eureka avec les huit applications enregistrées](docs/img/q7-eureka.png)
+
+![Configurations natives, destinations des six routes et statut des clients Eureka relevés par PowerShell](docs/img/q7-config-routes.png)
+
+![Parcours REST et prérequêtes CORS effectués sur le Gateway](docs/img/q7-gateway-api.png)

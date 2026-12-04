@@ -1,38 +1,5 @@
-server:
-  port: 8084
-  address: "${SERVER_ADDRESS:127.0.0.1}"
-
 spring:
   application:
     name: inventory-query
-  mvc:
-    problemdetails:
-      enabled: true
-  datasource:
-    url: "${INVENTORY_JDBC_URL:jdbc:mysql://127.0.0.1:3306/inventory_db}"
-    username: "${MYSQL_INVENTORY_USER:inventory_app}"
-    password: "${MYSQL_INVENTORY_PASSWORD}"
-    hikari:
-      maximum-pool-size: 5
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: update
-
-axon:
-  axonserver:
-    servers: "${AXON_SERVER:localhost:8124}"
-  serializer:
-    general: jackson
-    messages: jackson
-    events: jackson
-  eventhandling:
-    processors:
-      inventory-projection:
-        mode: tracking
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
+  config:
+    import: "configserver:${CONFIG_SERVER_URL:http://127.0.0.1:8888}"
