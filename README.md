@@ -1,0 +1,380 @@
+# order-management-microservices
+
+**Order Management : plateforme de gestion de commandes en micro-services (CQRS, Event Sourcing, Axon, Kafka)**
+
+*Projet réalisé dans le cadre de l'examen de Systèmes Distribués, ENSET*
+
+**Nom** EL BARNAOUI · **Prénom** maroua · **Filières de l'énoncé** GLSID / II-BDCC · **Enseignant** Pr M. Youssfi · **Date** 4 décembre 2026
+
+## Sommaire
+
+- [Couverture des 11 questions](#couverture-des-11-questions)
+- [Prérequis et versions](#prérequis-et-versions)
+- [Structure du dépôt](#structure-du-dépôt)
+- [Q1 — Architecture technique](#q1--architecture-technique)
+- [Q2 — Diagrammes de classes](#q2--diagrammes-de-classes)
+
+## Couverture des 11 questions
+
+| Question | État | Réalisation |
+| --- | --- | --- |
+| Q1 — Architecture technique | Fait | Topologie, ports, choix CQRS et Event Sourcing, socle Maven |
+| Q2 — Diagrammes de classes | Fait | Modèle métier, agrégats et messages, séquence de création |
+| Q3 — Axon Server, Kafka et MySQL | Non fait | Déploiement et vérifications d'infrastructure à venir |
+| Q4 — Customer-Service | Non fait | Écriture, projection et lecture des clients à venir |
+| Q5 — Inventory-Service | Non fait | Catégories, produits et stock à venir |
+| Q6 — Order-Service | Non fait | Cycle de vie et validation distribuée des commandes à venir |
+| Q7 — Config, Eureka et Gateway | Non fait | Services Spring Cloud à venir |
+| Q8 — Real-Time Data Analytics | Non fait | Topologie Kafka Streams, REST et SSE à venir |
+| Q9 — Frontend Angular | Non fait | Interface de gestion et tableau de bord à venir |
+| Q10 — Sécurité OAuth2 / OIDC | Non fait | Realm Keycloak et validation JWT à venir |
+| Q11 — Déploiement Docker | Non fait | Dockerfiles et Compose complet à venir |
+
+## Prérequis et versions
+
+### Environnement vérifié
+
+| Outil ou ressource | Relevé sous PowerShell le 4 décembre 2026 |
+| --- | --- |
+| Système | Windows 11 x64, build 26300 |
+| Java et Maven | JDK Oracle 21.0.2 · Maven 3.9.12, exécuté avec Java 21 |
+| Node.js et npm | Node.js 24.15.0 · npm 11.12.1 |
+| Angular CLI global | 21.2.10. Le projet frontend prévoira une CLI locale de la même série qu'Angular 22 |
+| Docker et Compose | Client Docker 29.8.0 · Docker Compose v5.5.1. Moteur Linux de Docker Desktop indisponible au relevé |
+| RAM de l'hôte | 15,65 Gio au total, 2,31 Gio libres au relevé. Mémoire allouée à Docker à mesurer à la Q3 |
+| Export PDF | Pandoc et LibreOffice non détectés sur le PATH ni, pour LibreOffice, à l'emplacement d'installation standard vérifié |
+
+### Versions retenues
+
+| Composant | Version | Compatibilité vérifiée sur les documentations et registres |
+| --- | --- | --- |
+| Spring Boot | 3.5.16 | Java 21 est pris en charge. [Prérequis Spring Boot](https://docs.spring.io/spring-boot/3.5/system-requirements.html) |
+| Spring Cloud | 2025.0.3 (Northfields) | Ce train cible Spring Boot 3.5.x. La publication 2025.0.3 est basée sur 3.5.15. [Matrice Spring Cloud](https://spring.io/projects/spring-cloud/#overview) · [Annonce 2025.0.3](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/) |
+| Axon Framework | 4.13.2 | La série 4.13 prend en charge Spring Boot 3 et requiert Java 17 ou supérieur. [Intégration Spring Boot d'Axon](https://docs.axoniq.io/axon-framework-reference/4.13/spring-boot-integration/) · [Notes Axon 4.13](https://docs.axoniq.io/axon-framework-reference/4.13/release-notes/major-releases/) |
+| Axon Server | `axoniq/axonserver:2025.2.14` | Série LTS. Instance autonome en développement. [Versions Axon Server](https://docs.axoniq.io/axon-server-reference/v2025.2/release-notes/) |
+| Kafka Broker et Streams | `apache/kafka:4.2.2` · Streams 3.9.2 | Le broker 4.2 fonctionne en KRaft. Spring Boot 3.5.16 gère les bibliothèques Kafka 3.9.2. Leurs versions d'API sont négociées avec le broker. [Apache Kafka](https://kafka.apache.org/42/getting-started/upgrade/) · [Dépendances Spring Boot](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html) |
+| MySQL | `mysql:8.4.13` · Connector/J 9.7.0 | Serveur 8.4 LTS. Le pilote géré par Spring Boot prend en charge MySQL 8.0 et supérieur. [Notes MySQL 8.4](https://dev.mysql.com/doc/relnotes/mysql/8.4/en/) · [Connector/J](https://dev.mysql.com/doc/relnotes/connector-j/en/news-9-7-0.html) |
+| Keycloak | `quay.io/keycloak/keycloak:26.8.2` | Import du realm `order-realm` prévu à la Q10. [Conteneur Keycloak](https://www.keycloak.org/server/containers) · [Publication](https://www.keycloak.org/2026/11/keycloak-2682-released) |
+| Angular et intégration Keycloak | Angular 22.2.0 · `keycloak-angular` 22.0.0 · `keycloak-js` 26.2.5 | Angular 22 accepte Node.js 24 à partir de 24.15.0. `keycloak-angular` 22 cible Angular 22 et accepte `keycloak-js` 26. [Matrice Angular](https://angular.dev/reference/versions) · [Matrice Keycloak Angular](https://github.com/mauriciovigolo/keycloak-angular#versions) · [Adaptateur JavaScript](https://www.keycloak.org/downloads) |
+
+Les tags des images ont été vérifiés dans Docker Hub et Quay. Le démarrage des images et les échanges entre applications seront vérifiés lorsque les services correspondants seront réalisés.
+
+## Structure du dépôt
+
+Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et importe les BOM Spring Cloud et Axon. Il déclare au fur et à mesure les modules qui compilent sous Maven. Le package racine est `ma.enset.ordermanagement`.
+
+| Répertoire ou fichier | Rôle |
+| --- | --- |
+| `pom.xml` | Parent Maven `order-management-microservices` |
+| `common-api/` | Contrats partagés. À ce stade, `ProductStatus` et `OrderStatus` |
+| `docs/img/` | Rendus des diagrammes et futures captures d'exécution |
+| `customer-command/`, `customer-query/` | Écriture et lecture des clients, prévues en Q4 |
+| `inventory-command/`, `inventory-query/` | Écriture et lecture du catalogue, prévues en Q5 |
+| `order-command/`, `order-query/` | Écriture et lecture des commandes, prévues en Q6 |
+| `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP, prévus en Q7 |
+| `analytics-service/` | Calcul de fenêtres Kafka Streams et API de consultation, prévus en Q8 |
+| `frontend/` | Application Angular, prévue en Q9 |
+
+## Q1 — Architecture technique
+
+Le diagramme présente l'architecture cible. Dans chaque domaine, deux applications Spring Boot peuvent démarrer, évoluer et se déployer indépendamment. Une application Command reçoit les écritures REST, envoie les commandes via Axon et exécute les règles de ses agrégats. La suite d'événements JSON sérialisés avec Jackson, conservée dans Axon Server, est la source de vérité. Les agrégats la rejouent pour rétablir leur état après un redémarrage. Les applications Command n'ont aucune connexion MySQL.
+
+Chaque application Query consomme les événements Axon, tient à jour sa projection et répond à deux types de lecture. Le Gateway expose les lectures REST au frontend. Les requêtes distribuées Axon permettent à `order-command` de vérifier un client auprès de `customer-query` et de récupérer les données d'un produit auprès d'`inventory-query`. Chaque projection dispose de son propre schéma dans la même instance MySQL. La lecture est cohérente à terme et peut refléter une écriture avec un léger décalage.
+
+Kafka porte le flux analytique. Après projection, un composant d'`order-query` publie un message JSON contenant l'identifiant, la date et le montant total de chaque commande créée. `analytics-service` agrège le flux en fenêtres fixes de cinq secondes, conserve les résultats dans un state store et les écrit dans un topic de sortie. Le frontend obtient les dernières fenêtres en REST et suit les mises à jour en SSE via le Gateway.
+
+Keycloak assure l'authentification OIDC du navigateur avec PKCE. Le Gateway transmet le JWT aux services exposés, qui vérifient aussi sa validité. Le Config Service démarre en profil `native` sur les fichiers versionnés du monorepo. Les applications Spring chargent leur configuration par une URL d'amorçage connue. Le Config Service s'enregistre dans Eureka une fois celui-ci disponible. Eureka héberge le registre, et le Gateway résout les routes `lb://` à partir de ce registre.
+
+![Architecture technique du système CQRS et Event Sourcing](docs/img/q1-architecture.png)
+
+<details>
+<summary>Source Mermaid de l'architecture</summary>
+
+```mermaid
+flowchart TB
+    UI["Angular · 4200"]
+    KC["Keycloak · 8180"]
+    GW["Gateway · 8080"]
+    CONFIG["Config Service · 8888<br/>Profil native"]
+    EUREKA["Eureka · 8761"]
+    UI <-->|"OIDC + PKCE"| KC
+    UI <-->|"REST + JWT · flux SSE"| GW
+    GW -.->|"Clés publiques JWKS"| KC
+
+    subgraph WRITE["Écriture · applications Command"]
+        CC["customer-command<br/>8081"]
+        IC["inventory-command<br/>8083"]
+        OC["order-command<br/>8085"]
+    end
+
+    AXON["Axon Server · 8024 / 8124<br/>Event Store JSON + routage gRPC"]
+
+    subgraph READ["Lecture · applications Query"]
+        CQ["customer-query<br/>8082"]
+        IQ["inventory-query<br/>8084"]
+        OQ["order-query<br/>8086"]
+    end
+
+    subgraph MYSQL["MySQL · 3306"]
+        CDB[("customer_db")]
+        IDB[("inventory_db")]
+        ODB[("order_db")]
+    end
+
+    subgraph KAFKA["Kafka KRaft · 9092"]
+        CREATED[("orders.created")]
+        WINDOWS[("orders.analytics.windows")]
+    end
+
+    ANALYTICS["analytics-service<br/>8087 · Kafka Streams<br/>Fenêtres de 5 s"]
+
+    GW -->|"REST /api/command/… · lb://"| WRITE
+    GW -->|"REST /api/query/… · lb://"| READ
+    GW <-->|"REST / SSE · lb://"| ANALYTICS
+
+    CC <-->|"Commandes et événements"| AXON
+    IC <-->|"Commandes et événements"| AXON
+    OC <-->|"Commandes, événements et requêtes client / produits"| AXON
+    AXON <-->|"Événements et requêtes client"| CQ
+    AXON <-->|"Événements et requêtes catalogue"| IQ
+    AXON <-->|"Événements et requêtes commande"| OQ
+
+    CQ <-->|JPA| CDB
+    IQ <-->|JPA| IDB
+    OQ <-->|JPA| ODB
+    OQ -->|"Publication JSON"| CREATED
+    CREATED -->|"Consommation"| ANALYTICS
+    ANALYTICS -->|"Publication des fenêtres"| WINDOWS
+
+    GW -.->|"Découverte"| EUREKA
+    CONFIG -.->|"Enregistrement"| EUREKA
+    EUREKA -.->|"Chargement de la configuration"| CONFIG
+    GW -.->|"Chargement de la configuration"| CONFIG
+
+    classDef entry fill:#dcecff,color:#12345a,stroke:#5179a8
+    classDef infra fill:#e4f2e9,color:#183a2a,stroke:#4a8064
+    classDef stream fill:#fff0d8,color:#583b18,stroke:#ad7b39
+    class UI,KC,GW entry
+    class AXON,CONFIG,EUREKA,CDB,IDB,ODB infra
+    class CREATED,WINDOWS,ANALYTICS stream
+```
+
+</details>
+
+Les six applications métier et `analytics-service` chargent aussi leur configuration depuis Config Service et s'enregistrent dans Eureka. Les Resource Servers récupèrent les clés de signature Keycloak via JWKS. Les flèches correspondantes sont représentées pour le Gateway afin de garder le schéma lisible.
+
+### Ports locaux
+
+Tous les ports TCP listés ci-dessous étaient disponibles au moment du contrôle du 4 décembre 2026.
+
+| Composant | Port | Composant | Port |
+| --- | ---: | --- | ---: |
+| Gateway | 8080 | Customer Command | 8081 |
+| Customer Query | 8082 | Inventory Command | 8083 |
+| Inventory Query | 8084 | Order Command | 8085 |
+| Order Query | 8086 | Analytics | 8087 |
+| Angular | 4200 | Keycloak | 8180 |
+| Config Service | 8888 | Eureka | 8761 |
+| Axon Server UI | 8024 | Axon Server gRPC | 8124 |
+| Kafka | 9092 | MySQL | 3306 |
+
+### Validation du socle Maven
+
+Depuis la racine du projet, la commande PowerShell suivante a terminé avec `BUILD SUCCESS`. Le réacteur a compilé les deux contrats Java 21 et empaqueté le JAR `common-api-0.1.0-SNAPSHOT.jar`.
+
+```powershell
+mvn -B -ntp clean verify
+```
+
+Un programme de contrôle exécuté avec ce JAR a chargé les quatre états produit et les six statuts de commande attendus. `jdeps -s` a confirmé que le JAR dépend uniquement de `java.base`. Le build n'exécute pas encore de tests d'agrégats. Ces tests accompagneront les services métier.
+
+## Q2 — Diagrammes de classes
+
+### Modèle métier global
+
+Le modèle utilise des identifiants UUID. Les montants et les remises utilisent `BigDecimal`. La remise est un pourcentage de 0 à 100 et le calcul du total l'applique comme fraction sur chaque ligne. La date de commande est un instant UTC. La date de livraison est une date civile facultative. Les relations entre domaines sont matérialisées par des identifiants dans `order_db`. Les associations JPA directes relient une ligne à sa commande et un produit à sa catégorie, au sein de leurs schémas respectifs.
+
+![Diagramme de classes global et cardinalités](docs/img/q2-classes.png)
+
+<details>
+<summary>Source Mermaid du diagramme de classes</summary>
+
+```mermaid
+classDiagram
+    direction LR
+
+    class Customer {
+        +UUID id
+        +String name
+        +String address
+        +String email
+        +String phone
+    }
+    class Category {
+        +UUID id
+        +String name
+        +String description
+    }
+    class Product {
+        +UUID id
+        +String name
+        +BigDecimal price
+        +int stockQuantity
+        +ProductStatus status
+    }
+    class Order {
+        +UUID id
+        +Instant orderDate
+        +LocalDate deliveryDate
+        +String deliveryAddress
+        +OrderStatus status
+    }
+    class OrderLine {
+        +UUID id
+        +int quantity
+        +BigDecimal unitPrice
+        +BigDecimal discountPercent
+    }
+    class ProductStatus {
+        <<enumeration>>
+        AVAILABLE
+        OUT_OF_STOCK
+        IN_PRODUCTION
+        DISCONTINUED
+    }
+    class OrderStatus {
+        <<enumeration>>
+        CREATED
+        ACTIVATED
+        ABANDONED
+        IN_PREPARATION
+        SHIPPED
+        DELIVERED
+    }
+
+    Product "0..*" --> "1" Category : appartient à
+    Order "0..*" --> "1" Customer : concerne
+    Order "1" *-- "1..*" OrderLine : contient
+    OrderLine "0..*" --> "1" Product : référence
+    Product ..> ProductStatus : état
+    Order ..> OrderStatus : statut
+```
+
+</details>
+
+| État produit | Libellé de l'énoncé | Statut commande | Libellé de l'énoncé |
+| --- | --- | --- | --- |
+| `AVAILABLE` | Disponible | `CREATED` | Créé |
+| `OUT_OF_STOCK` | Rupture | `ACTIVATED` | Activée |
+| `IN_PRODUCTION` | Production | `ABANDONED` | Abandonnée |
+| `DISCONTINUED` | Abandon | `IN_PREPARATION` | En préparation |
+| | | `SHIPPED` | Expédiée |
+| | | `DELIVERED` | Livrée |
+
+### Agrégats et messages CQRS
+
+Les agrégats restent dans leur module Command. Les commandes, événements, requêtes, DTO et énumérations sont les seuls types partagés dans `common-api`. Ce module est une bibliothèque Java. Les deux énumérations sont les premiers contrats, et les messages de chaque domaine seront introduits avec le service qui les utilise. L'abandon d'une commande est une transition explicite vers `ABANDONED`.
+
+![Agrégats, commandes et événements par service](docs/img/q2-agregats.png)
+
+<details>
+<summary>Source Mermaid des agrégats et messages</summary>
+
+```mermaid
+flowchart TB
+    subgraph CUSTOMER["Customer-Service"]
+        direction TB
+        Ccommand["CreateCustomerCommand<br/>UpdateCustomerCommand"]
+        Caggregate["Customer · agrégat"]
+        Cevent["CustomerCreatedEvent<br/>CustomerUpdatedEvent"]
+        Ccommand -->|traitées par| Caggregate -->|émet| Cevent
+    end
+
+    subgraph INVENTORY["Inventory-Service"]
+        direction TB
+        CatCommand["CreateCategoryCommand"]
+        CatAggregate["Category · agrégat"]
+        CatEvent["CategoryCreatedEvent"]
+        Pcommand["CreateProductCommand<br/>UpdateProductCommand<br/>ChangeProductStatusCommand<br/>AdjustProductStockCommand"]
+        Paggregate["Product · agrégat"]
+        Pevent["ProductCreatedEvent<br/>ProductUpdatedEvent<br/>ProductStatusChangedEvent<br/>ProductStockAdjustedEvent"]
+        CatCommand -->|traitée par| CatAggregate -->|émet| CatEvent
+        Pcommand -->|traitées par| Paggregate -->|émet| Pevent
+    end
+
+    subgraph ORDER["Order-Service"]
+        direction TB
+        Ocommand["CreateOrderCommand<br/>UpdateOrderStatusCommand"]
+        Oaggregate["Order · agrégat<br/>inclut les lignes de commande"]
+        Oevent["OrderCreatedEvent<br/>OrderStatusUpdatedEvent"]
+        Ocommand -->|traitées par| Oaggregate -->|émet| Oevent
+    end
+
+    classDef command fill:#dcecff,color:#12345a,stroke:#5179a8
+    classDef aggregate fill:#e4f2e9,color:#183a2a,stroke:#4a8064
+    classDef event fill:#fff0d8,color:#583b18,stroke:#ad7b39
+    class Ccommand,CatCommand,Pcommand,Ocommand command
+    class Caggregate,CatAggregate,Paggregate,Oaggregate aggregate
+    class Cevent,CatEvent,Pevent,Oevent event
+```
+
+</details>
+
+### Séquence de création d'une commande
+
+![Séquence de création, projection et analyse d'une commande](docs/img/q2-sequence-commande.png)
+
+<details>
+<summary>Source Mermaid de la séquence de création</summary>
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Angular
+    participant G as Gateway
+    participant O as order-command
+    participant A as Axon Server
+    participant C as customer-query
+    participant I as inventory-query
+    participant Q as order-query
+    participant D as order_db
+    participant K as Kafka
+    participant S as analytics-service
+
+    U->>G: POST /api/command/orders + JWT
+    G->>O: Requête REST authentifiée
+    O->>A: QueryGateway · GetCustomerByIdQuery
+    A->>C: Requête distribuée
+    C-->>A: Résultat client
+    A-->>O: Résultat client
+    loop Pour chaque produit distinct
+        O->>A: QueryGateway · GetProductByIdQuery
+        A->>I: Requête distribuée
+        I-->>A: État, stock et prix
+        A-->>O: État, stock et prix
+    end
+    alt Données valides
+        O->>A: CommandGateway · CreateOrderCommand
+        A->>O: Routage vers l'agrégat Order
+        O->>A: Persiste OrderCreatedEvent en JSON
+        A-->>O: Confirmation d'enregistrement
+        O-->>G: 201 Created, identifiant de commande
+        G-->>U: 201 Created
+        A-->>Q: Diffusion asynchrone de OrderCreatedEvent
+        Q->>D: Projette la commande et ses lignes
+        D-->>Q: Projection enregistrée
+        Q->>K: Publie orders.created avec id, date et total
+        K-->>S: Consomme orders.created
+        S->>S: Calcule le nombre et le total dans la fenêtre de 5 s
+        S->>K: Publie orders.analytics.windows
+    else Données invalides
+        O-->>G: Réponse 4xx
+        G-->>U: Présente le détail de l'erreur
+    end
+```
+
+</details>
+
+### Validation des diagrammes
+
+Mermaid CLI 12.2.0 a rendu les quatre diagrammes du README en PNG. Les versions rendues ont été ouvertes pour contrôler les libellés et les associations.

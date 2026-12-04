@@ -1,0 +1,60 @@
+# Maven and Java build outputs
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Node and Angular build outputs
+node_modules/
+dist/
+.angular/
+coverage/
+playwright-report/
+test-results/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+
+# IDE and operating-system files
+.idea/
+.vscode/
+.settings/
+*.iml
+.classpath
+.project
+.factorypath
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local tooling, logs and Docker data
+.tools/
+*.log
+logs/
+docker-data/
+.docker-data/
+data/
+kafka-logs/
+
+# Downloaded archives and binaries
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.7z
+*.rar
+*.exe
+*.msi
+*.dll
+*.so
+*.bin
