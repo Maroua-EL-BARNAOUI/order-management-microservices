@@ -1,0 +1,27 @@
+server:
+  port: 8085
+  address: "${SERVER_ADDRESS:127.0.0.1}"
+
+spring:
+  application:
+    name: order-command
+  mvc:
+    problemdetails:
+      enabled: true
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+
+axon:
+  axonserver:
+    servers: "${AXON_SERVER:localhost:8124}"
+  serializer:
+    general: jackson
+    events: jackson
+    messages: jackson
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

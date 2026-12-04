@@ -16,6 +16,7 @@
 - [Q3 — Axon Server, Kafka et MySQL](#q3--axon-server-kafka-et-mysql)
 - [Q4 — Customer-Service](#q4--customer-service)
 - [Q5 — Inventory-Service](#q5--inventory-service)
+- [Q6 — Order-Service](#q6--order-service)
 
 ## Couverture des 11 questions
 
@@ -26,7 +27,7 @@
 | Q3 — Axon Server, Kafka et MySQL | Fait | Compose partiel, contrôle gRPC Axon, aller-retour Kafka et isolation MySQL |
 | Q4 — Customer-Service | Fait | Deux JAR, API REST, cinq tests d'agrégat et replay MySQL vérifié |
 | Q5 — Inventory-Service | Fait | Catégories et produits en CQRS, contrôle des stocks, 16 tests d'agrégats et API vérifiée |
-| Q6 — Order-Service | Non fait | Cycle de vie et validation distribuée des commandes à venir |
+| Q6 — Order-Service | Fait | Création et cycle de vie, requêtes Axon, projection des lignes et 14 tests d'agrégat |
 | Q7 — Config, Eureka et Gateway | Non fait | Services Spring Cloud à venir |
 | Q8 — Real-Time Data Analytics | Non fait | Topologie Kafka Streams, REST et SSE à venir |
 | Q9 — Frontend Angular | Non fait | Interface de gestion et tableau de bord à venir |
@@ -70,12 +71,12 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | Répertoire ou fichier | Rôle |
 | --- | --- |
 | `pom.xml` | Parent Maven `order-management-microservices` |
-| `common-api/` | Contrats partagés des clients, du catalogue et énumération `OrderStatus` |
+| `common-api/` | Contrats partagés des clients, du catalogue et des commandes |
 | `docs/img/` | Rendus des diagrammes et captures d'exécution |
 | `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Infrastructure Q3 et initialisation des schémas |
 | `customer-command/`, `customer-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des clients |
 | `inventory-command/`, `inventory-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture du catalogue |
-| `order-command/`, `order-query/` | Écriture et lecture des commandes, prévues en Q6 |
+| `order-command/`, `order-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des commandes |
 | `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP, prévus en Q7 |
 | `analytics-service/` | Calcul de fenêtres Kafka Streams et API de consultation, prévus en Q8 |
 | `frontend/` | Application Angular, prévue en Q9 |
@@ -278,7 +279,7 @@ classDiagram
 
 ### Agrégats et messages CQRS
 
-Les agrégats restent dans leur module Command. Les commandes, événements, requêtes, DTO et énumérations sont les seuls types partagés dans `common-api`. Ce module est une bibliothèque Java. Les deux énumérations sont les premiers contrats, et les messages de chaque domaine seront introduits avec le service qui les utilise. L'abandon d'une commande est une transition explicite vers `ABANDONED`.
+Les agrégats restent dans leur module Command. Les commandes, événements, requêtes, DTO et énumérations sont les seuls types partagés dans `common-api`. Ce module est une bibliothèque Java. Les messages de chaque domaine sont introduits avec le service qui les utilise. L'abandon d'une commande est une transition explicite vers `ABANDONED`.
 
 ![Agrégats, commandes et événements par service](docs/img/q2-agregats.png)
 
@@ -309,7 +310,7 @@ flowchart TB
 
     subgraph ORDER["Order-Service"]
         direction TB
-        Ocommand["CreateOrderCommand<br/>UpdateOrderStatusCommand"]
+        Ocommand["CreateOrderCommand<br/>UpdateOrderStatusCommand<br/>AbandonOrderCommand"]
         Oaggregate["Order · agrégat<br/>inclut les lignes de commande"]
         Oevent["OrderCreatedEvent<br/>OrderStatusUpdatedEvent"]
         Ocommand -->|traitées par| Oaggregate -->|émet| Oevent
@@ -348,6 +349,8 @@ sequenceDiagram
 
     U->>G: POST /api/command/orders + JWT
     G->>O: Requête REST authentifiée
+    O->>A: CommandGateway · CreateOrderCommand
+    A->>O: Routage vers le gestionnaire de l'agrégat Order
     O->>A: QueryGateway · GetCustomerByIdQuery
     A->>C: Requête distribuée
     C-->>A: Résultat client
@@ -359,8 +362,6 @@ sequenceDiagram
         A-->>O: État, stock et prix
     end
     alt Données valides
-        O->>A: CommandGateway · CreateOrderCommand
-        A->>O: Routage vers l'agrégat Order
         O->>A: Persiste OrderCreatedEvent en JSON
         A-->>O: Confirmation d'enregistrement
         O-->>G: 201 Created, identifiant de commande
@@ -593,3 +594,89 @@ Les deux services acceptent la variable `AXON_SERVER`. Le service Query accepte 
 ![Réponses REST et transitions de stock du produit de test](docs/img/q5-inventory-api.png)
 
 ![Tables Inventory, clé étrangère et token de suivi dans MySQL](docs/img/q5-inventory-mysql.png)
+
+## Q6 — Order-Service
+
+### Création et validation distribuée
+
+`order-command` expose les écritures sur le port 8085. L'agrégat vérifie le corps de `CreateOrderCommand`, puis le composant `OrderCatalog` envoie `GetCustomerByIdQuery` à `customer-query` et `GetProductByIdQuery` à `inventory-query` via le `QueryGateway` d'Axon. Les produits distincts sont interrogés en parallèle. Le délai d'attente est borné à trois secondes pour la recherche du client et à trois secondes pour le groupe de produits. Une dépendance indisponible renvoie `503`. [Requêtes Axon](https://docs.axoniq.io/axon-framework-reference/4.13/queries/query-dispatchers/)
+
+L'agrégat exige au moins une ligne, une quantité entière strictement positive et une remise entre 0 et 100 %, avec deux décimales au plus. Il cumule les quantités lorsque plusieurs lignes concernent le même produit. Chaque produit doit être `AVAILABLE` et disposer d'un stock suffisant pour le cumul. Le prix unitaire provient de la réponse Inventory. Le calcul utilise `BigDecimal` et arrondit le total à deux décimales une fois les lignes additionnées.
+
+```java
+var total = lines.stream()
+        .map(OrderAggregate::lineTotal)
+        .reduce(BigDecimal.ZERO, BigDecimal::add)
+        .setScale(2, RoundingMode.HALF_UP);
+```
+
+`OrderCreatedEvent` contient le client, l'adresse, l'instant de commande UTC, les lignes avec leurs prix et le total. Les commandes de statut produisent `OrderStatusUpdatedEvent`. La date civile de livraison en UTC est renseignée au passage en `DELIVERED`.
+
+| Statut actuel | Transitions autorisées |
+| --- | --- |
+| `CREATED` | `ACTIVATED`, `ABANDONED` |
+| `ACTIVATED` | `IN_PREPARATION`, `ABANDONED` |
+| `IN_PREPARATION` | `SHIPPED`, `ABANDONED` |
+| `SHIPPED` | `DELIVERED` |
+| `ABANDONED`, `DELIVERED` | États terminaux |
+
+Renvoyer le statut actuel réussit sans produire de nouvel événement. L'abandon est disponible via `AbandonOrderCommand` ou le changement explicite de statut. La validation consulte le stock projeté. La réservation et la décrémentation du stock font partie du bonus à traiter après le parcours principal.
+
+### Projection et routes
+
+`order-query` expose les lectures sur le port 8086. Le groupe `order-projection` écrit l'en-tête et les lignes dans `order_db.orders` et `order_db.order_lines`. Une clé étrangère relie les lignes à leur commande. Les UUID du client et des produits sont conservés comme références inter-domaines. La projection maintient l'ordre des lignes reçues.
+
+| Méthode et route | Résultat |
+| --- | --- |
+| `POST /api/command/orders` | Crée la commande, renvoie `201`, un UUID et l'en-tête `Location` |
+| `PATCH /api/command/orders/{id}/status` | Applique une transition de statut, renvoie `204` |
+| `POST /api/command/orders/{id}/abandon` | Abandonne la commande, renvoie `204` |
+| `GET /api/query/orders` | Liste des commandes les plus récentes en premier |
+| `GET /api/query/orders/{id}` | Détail avec toutes les lignes |
+| `GET /api/query/orders/by-customer/{customerId}` | Liste filtrée par client |
+| `GET /api/query/orders/by-status/{status}` | Liste filtrée par statut |
+
+Une commande invalide ou une référence inconnue renvoie `400`. Un produit indisponible, un stock insuffisant ou une transition interdite renvoie `409`. Une commande inexistante renvoie `404`.
+
+### Lancement local
+
+Démarrer Axon Server et MySQL, construire les JAR et démarrer les applications de lecture Customer et Inventory selon les Q4 et Q5. Pour créer de nouvelles données dans ces deux domaines, lancer aussi leurs applications Command.
+
+```powershell
+docker compose up -d --wait axonserver mysql
+mvn -B -ntp clean verify
+```
+
+Dans un premier terminal PowerShell, démarrer l'application Command.
+
+```powershell
+java -jar .\order-command\target\order-command-0.1.0-SNAPSHOT.jar
+```
+
+Dans un second terminal, charger le mot de passe du compte de lecture puis démarrer Query.
+
+```powershell
+$setting = Get-Content .env | Where-Object { $_ -match '^MYSQL_ORDER_PASSWORD=' } | Select-Object -First 1
+$env:MYSQL_ORDER_PASSWORD = $setting.Split('=', 2)[1]
+java -jar .\order-query\target\order-query-0.1.0-SNAPSHOT.jar
+```
+
+Les deux applications acceptent `AXON_SERVER`. Query accepte `ORDER_JDBC_URL`. [Swagger Command](http://localhost:8085/swagger-ui/index.html) · [Swagger Query](http://localhost:8086/swagger-ui/index.html)
+
+### Validation
+
+- Le réacteur a terminé `mvn -o -B -ntp clean verify` avec 35 tests réussis, dont 14 pour Order. Les fixtures couvrent le calcul et l'arrondi du total, les quantités cumulées, les remises, les transitions, la date de livraison et la répétition d'un changement de statut.
+- Les quatre applications nécessaires au parcours ont répondu sur leurs ports locaux. Une commande comportant deux lignes pour le même produit a utilisé le prix Inventory de 149,25 par unité. Les remises de 10 % et de 12,5 % ont donné un total de 399,24. Une autre commande, avec deux produits distincts et sans remise, a été projetée avec un total de 279,15.
+- Le parcours `CREATED → ACTIVATED → IN_PREPARATION → SHIPPED → DELIVERED` a renseigné le 4 décembre 2026 comme date de livraison UTC. Une commande avec remise de 100 % a totalisé zéro et a été abandonnée. Les listes par client et par statut ont retrouvé les commandes attendues.
+- Les refus HTTP ont été observés pour un client ou un produit inconnu, un produit indisponible, un stock cumulé insuffisant, une remise hors limites, une quantité nulle ou fractionnaire, une commande vide et une transition interdite. L'arrêt de `customer-query` a donné `503`. Une création a de nouveau réussi après son redémarrage.
+- MySQL a conservé les deux lignes avec leur position, leur prix et leur remise. La clé étrangère et le token de suivi ont été vérifiés. Axon Server a restitué les séquences 0 à 4 de la commande livrée. La commande abandonnée est restée à deux événements après répétition de l'abandon.
+
+### Captures de validation
+
+![Swagger UI des lectures Order et des filtres par client et statut](docs/img/q6-order-swagger.png)
+
+![Réponses REST, prix Inventory, transitions et refus distribués](docs/img/q6-order-api.png)
+
+![Événement de création et événements de statut de la commande livrée dans Axon Server](docs/img/q6-order-axon.png)
+
+![Commandes, lignes, clé étrangère et token de suivi dans MySQL](docs/img/q6-order-mysql.png)
