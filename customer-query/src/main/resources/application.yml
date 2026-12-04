@@ -1,0 +1,38 @@
+server:
+  port: 8082
+  address: "${SERVER_ADDRESS:127.0.0.1}"
+
+spring:
+  application:
+    name: customer-query
+  mvc:
+    problemdetails:
+      enabled: true
+  datasource:
+    url: "${CUSTOMER_JDBC_URL:jdbc:mysql://127.0.0.1:3306/customer_db}"
+    username: "${MYSQL_CUSTOMER_USER:customer_app}"
+    password: "${MYSQL_CUSTOMER_PASSWORD}"
+    hikari:
+      maximum-pool-size: 5
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+
+axon:
+  axonserver:
+    servers: "${AXON_SERVER:localhost:8124}"
+  serializer:
+    general: jackson
+    messages: jackson
+    events: jackson
+  eventhandling:
+    processors:
+      customer-projection:
+        mode: tracking
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

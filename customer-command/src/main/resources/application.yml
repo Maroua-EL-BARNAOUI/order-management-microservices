@@ -1,0 +1,24 @@
+server:
+  port: 8081
+  address: "${SERVER_ADDRESS:127.0.0.1}"
+
+spring:
+  application:
+    name: customer-command
+  mvc:
+    problemdetails:
+      enabled: true
+
+axon:
+  axonserver:
+    servers: "${AXON_SERVER:localhost:8124}"
+  serializer:
+    general: jackson
+    messages: jackson
+    events: jackson
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

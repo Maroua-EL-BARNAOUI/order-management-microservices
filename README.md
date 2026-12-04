@@ -14,6 +14,7 @@
 - [Q1 — Architecture technique](#q1--architecture-technique)
 - [Q2 — Diagrammes de classes](#q2--diagrammes-de-classes)
 - [Q3 — Axon Server, Kafka et MySQL](#q3--axon-server-kafka-et-mysql)
+- [Q4 — Customer-Service](#q4--customer-service)
 
 ## Couverture des 11 questions
 
@@ -22,7 +23,7 @@
 | Q1 — Architecture technique | Fait | Topologie, ports, choix CQRS et Event Sourcing, socle Maven |
 | Q2 — Diagrammes de classes | Fait | Modèle métier, agrégats et messages, séquence de création |
 | Q3 — Axon Server, Kafka et MySQL | Fait | Compose partiel, contrôle gRPC Axon, aller-retour Kafka et isolation MySQL |
-| Q4 — Customer-Service | Non fait | Écriture, projection et lecture des clients à venir |
+| Q4 — Customer-Service | Fait | Deux JAR, API REST, cinq tests d'agrégat et replay MySQL vérifié |
 | Q5 — Inventory-Service | Non fait | Catégories, produits et stock à venir |
 | Q6 — Order-Service | Non fait | Cycle de vie et validation distribuée des commandes à venir |
 | Q7 — Config, Eureka et Gateway | Non fait | Services Spring Cloud à venir |
@@ -51,12 +52,13 @@
 | --- | --- | --- |
 | Spring Boot | 3.5.16 | Java 21 est pris en charge. [Prérequis Spring Boot](https://docs.spring.io/spring-boot/3.5/system-requirements.html) |
 | Spring Cloud | 2025.0.3 (Northfields) | Ce train cible Spring Boot 3.5.x. La publication 2025.0.3 est basée sur 3.5.15. [Matrice Spring Cloud](https://spring.io/projects/spring-cloud/#overview) · [Annonce 2025.0.3](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/) |
-| Axon Framework | 4.13.2 | La série 4.13 prend en charge Spring Boot 3 et requiert Java 17 ou supérieur. [Intégration Spring Boot d'Axon](https://docs.axoniq.io/axon-framework-reference/4.13/spring-boot-integration/) · [Notes Axon 4.13](https://docs.axoniq.io/axon-framework-reference/4.13/release-notes/major-releases/) |
+| Axon Framework | 4.13.2 · BOM 4.13.3 · Connecteur Java 2026.0.0 | La série 4.13 prend en charge Spring Boot 3. Le BOM sélectionne le connecteur requis par le Framework 4.13.2. [Intégration Spring Boot d'Axon](https://docs.axoniq.io/axon-framework-reference/4.13/spring-boot-integration/) · [BOM Axon](https://central.sonatype.com/artifact/org.axonframework/axon-bom/4.13.3) |
 | Axon Server | `axoniq/axonserver:2025.2.14` | Série LTS. Instance autonome en développement. [Versions Axon Server](https://docs.axoniq.io/axon-server-reference/v2025.2/release-notes/) |
 | Kafka Broker et Streams | `apache/kafka:4.2.2` · Streams 3.9.2 | Le broker 4.2 fonctionne en KRaft. Spring Boot 3.5.16 gère les bibliothèques Kafka 3.9.2. Leurs versions d'API sont négociées avec le broker. [Apache Kafka](https://kafka.apache.org/42/getting-started/upgrade/) · [Dépendances Spring Boot](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html) |
 | MySQL | `mysql:8.4.13` · Connector/J 9.7.0 | Serveur 8.4 LTS. Le pilote géré par Spring Boot prend en charge MySQL 8.0 et supérieur. [Notes MySQL 8.4](https://dev.mysql.com/doc/relnotes/mysql/8.4/en/) · [Connector/J](https://dev.mysql.com/doc/relnotes/connector-j/en/news-9-7-0.html) |
 | Keycloak | `quay.io/keycloak/keycloak:26.8.2` | Import du realm `order-realm` prévu à la Q10. [Conteneur Keycloak](https://www.keycloak.org/server/containers) · [Publication](https://www.keycloak.org/2026/11/keycloak-2682-released) |
 | Angular et intégration Keycloak | Angular 22.2.0 · `keycloak-angular` 22.0.0 · `keycloak-js` 26.2.5 | Angular 22 accepte Node.js 24 à partir de 24.15.0. `keycloak-angular` 22 cible Angular 22 et accepte `keycloak-js` 26. [Matrice Angular](https://angular.dev/reference/versions) · [Matrice Keycloak Angular](https://github.com/mauriciovigolo/keycloak-angular#versions) · [Adaptateur JavaScript](https://www.keycloak.org/downloads) |
+| Springdoc OpenAPI | 2.10.1 | Swagger UI pour les services Spring MVC sous Spring Boot 3.5. [Matrice Springdoc](https://springdoc.org/v2/) |
 
 Les tags des images ont été vérifiés dans Docker Hub et Quay. Le Compose de la Q3 utilise les images épinglées d'Axon Server, Kafka et MySQL. L'image Keycloak sera démarrée à la Q10.
 
@@ -67,10 +69,10 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | Répertoire ou fichier | Rôle |
 | --- | --- |
 | `pom.xml` | Parent Maven `order-management-microservices` |
-| `common-api/` | Contrats partagés. À ce stade, `ProductStatus` et `OrderStatus` |
+| `common-api/` | Contrats partagés des clients et énumérations `ProductStatus` et `OrderStatus` |
 | `docs/img/` | Rendus des diagrammes et captures d'exécution |
 | `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Infrastructure Q3 et initialisation des schémas |
-| `customer-command/`, `customer-query/` | Écriture et lecture des clients, prévues en Q4 |
+| `customer-command/`, `customer-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des clients |
 | `inventory-command/`, `inventory-query/` | Écriture et lecture du catalogue, prévues en Q5 |
 | `order-command/`, `order-query/` | Écriture et lecture des commandes, prévues en Q6 |
 | `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP, prévus en Q7 |
@@ -430,3 +432,83 @@ docker compose ps
 **Redémarrage.** Après `docker compose restart`, les trois conteneurs sont redevenus sains. Le message Kafka publié avant le redémarrage a été relu à l'offset 1. Les accès et les refus MySQL ont été vérifiés de nouveau, et les six clients Axon ont réenregistré leurs gestionnaires et traité les commandes de diagnostic. Le socle Maven a également recompilé avec `mvn -o -B -ntp clean verify`.
 
 Les captures de console ont été prises avec Playwright Chromium en 1440 × 900, facteur 2. Les images de terminal rendent les sorties réelles de Docker, Kafka, MySQL et du client Kafka de diagnostic.
+
+## Q4 — Customer-Service
+
+### Écriture et lecture
+
+`customer-command` expose les écritures sur le port 8081. Le `CommandGateway` transmet `CreateCustomerCommand` et `UpdateCustomerCommand` à l'agrégat. La création attribue un UUID et l'agrégat vérifie le nom et le format de l'e-mail via Jakarta Validation. L'adresse et le téléphone sont facultatifs. Une mise à jour identique à l'état reconstitué se termine sans ajouter d'événement. Les écritures sont conservées dans Axon Server en JSON avec Jackson. L'application Command n'a pas de dépendance JPA ni de connexion MySQL.
+
+`customer-query` écoute les événements dans le groupe de suivi `customer-projection`. Il matérialise les cinq attributs du client dans la table `customer_db.customers` et persiste la position du flux dans `token_entry`. En cas d'échec de projection, le processeur propage l'erreur pour reprendre depuis la dernière position validée. Les deux gestionnaires `GetAllCustomersQuery` et `GetCustomerByIdQuery` restent accessibles via le `QueryGateway`. La liste transite dans un contrat `CustomerList` qui conserve le type des éléments après désérialisation Jackson. L'API REST expose directement le tableau de clients. [Projection et erreurs de traitement Axon](https://docs.axoniq.io/axon-framework-reference/4.13/events/event-processors/)
+
+| Application | Méthode et route | Résultat |
+| --- | --- | --- |
+| Command | `POST /api/command/customers` | `201`, UUID et en-tête `Location` |
+| Command | `PUT /api/command/customers/{id}` | `204` après exécution, `404` si l'agrégat est absent |
+| Query | `GET /api/query/customers` | `200`, tableau trié par nom puis UUID |
+| Query | `GET /api/query/customers/{id}` | `200` avec les cinq attributs, `404` si le client est absent de la projection |
+
+La validation du corps renvoie `400` si le nom est vide ou si l'e-mail est invalide. Les tests Q4 utilisent les ports locaux des applications. Le routage via Gateway et la validation JWT seront ajoutés en Q7 et Q10.
+
+```java
+@CommandHandler
+public void handle(UpdateCustomerCommand command, Validator validator) {
+    validate(command, validator);
+    if (!details.equals(command.details())) {
+        apply(new CustomerUpdatedEvent(id, command.details()));
+    }
+}
+```
+
+```java
+@EventHandler
+public void on(CustomerUpdatedEvent event) {
+    customers.save(new Customer(event.id(), event.details()));
+}
+```
+
+### Lancement local
+
+Démarrer l'infrastructure et construire les JAR depuis la racine.
+
+```powershell
+docker compose up -d --wait axonserver mysql
+mvn -B -ntp clean verify
+```
+
+Dans un premier terminal PowerShell, lancer la partie écriture.
+
+```powershell
+java -jar .\customer-command\target\customer-command-0.1.0-SNAPSHOT.jar
+```
+
+Dans un second terminal, charger le mot de passe applicatif depuis le fichier `.env` local et lancer la lecture.
+
+```powershell
+$setting = Get-Content .env | Where-Object { $_ -match '^MYSQL_CUSTOMER_PASSWORD=' } | Select-Object -First 1
+$env:MYSQL_CUSTOMER_PASSWORD = $setting.Split('=', 2)[1]
+java -jar .\customer-query\target\customer-query-0.1.0-SNAPSHOT.jar
+```
+
+Les deux applications acceptent `AXON_SERVER` pour surcharger l'adresse gRPC. La lecture accepte `CUSTOMER_JDBC_URL` si le port publié de MySQL est modifié. Les endpoints Actuator se trouvent à [8081/actuator/health](http://localhost:8081/actuator/health) et [8082/actuator/health](http://localhost:8082/actuator/health). Swagger est disponible sur [Customer Command](http://localhost:8081/swagger-ui/index.html) et [Customer Query](http://localhost:8082/swagger-ui/index.html).
+
+### Résultats
+
+- `mvn clean verify` a produit les deux JAR exécutables et exécuté cinq tests `AggregateTestFixture`. Ils couvrent la création, la mise à jour, le nom vide, l'e-mail invalide et une mise à jour identique après relecture.
+- En exécution, les deux endpoints Actuator ont répondu. Le POST a renvoyé `201`, le PUT `204` et les lectures `200`. Les deux validations ont renvoyé `400` et l'UUID inconnu a renvoyé `404` en lecture et en écriture.
+- Un troisième processus Spring Boot a envoyé les requêtes à Axon Server avec `QueryGateway`. Il a obtenu le client de test, une réponse vide pour un UUID inconnu et une liste typée contenant le client.
+- Après redémarrage de `customer-command`, le PUT avec les mêmes données a renvoyé `204` et l'historique est resté aux séquences 0 et 1. Un PUT avec un autre nom a ensuite enregistré un `CustomerUpdatedEvent` de séquence 2, dont le JSON a été relu depuis Axon Server.
+- Pour tester la reconstruction, seule la ligne du client de démonstration a été retirée de `customers` pendant l'arrêt de `customer-query`. Le token du groupe `customer-projection` a été remis à zéro. Au redémarrage, la projection a reconstruit cette ligne avec le dernier nom. Les séquences 0, 1 et 2 sont restées intactes dans Axon Server.
+- Le BOM Axon initial sélectionnait un connecteur trop ancien pour confirmer l'écriture du Framework 4.13.2. Le BOM 4.13.3 résout le connecteur 2026.0.0 et conserve le Framework 4.13.2. Les tests d'intégration utilisent le serveur 2025.2.14 démarré en Q3. [Coordonnées du BOM corrigé](https://central.sonatype.com/artifact/org.axonframework/axon-bom/4.13.3)
+
+### Captures de validation
+
+![Swagger UI de Customer Command avec les routes POST et PUT](docs/img/q4-swagger.png)
+
+![Customer Command et Customer Query connectés à Axon Server dans le contexte default](docs/img/q4-axon-applications.png)
+
+![Événements CustomerCreatedEvent et CustomerUpdatedEvent isolés par identifiant dans Axon Server](docs/img/q4-axon-events.png)
+
+![Réponses HTTP réelles et vérification du QueryGateway depuis un processus distinct](docs/img/q4-customer-api.png)
+
+![Vérification de l'état après redémarrage et reconstruction de la ligne de lecture MySQL](docs/img/q4-mysql-replay.png)
