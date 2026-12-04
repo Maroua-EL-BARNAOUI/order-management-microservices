@@ -1,0 +1,95 @@
+name: order-management-microservices
+
+services:
+  axonserver:
+    image: axoniq/axonserver:2025.2.14
+    hostname: axonserver
+    environment:
+      AXONIQ_AXONSERVER_STANDALONE: "true"
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx256m"
+    ports:
+      - "127.0.0.1:${AXON_HTTP_PORT:-8024}:8024"
+      - "127.0.0.1:${AXON_GRPC_PORT:-8124}:8124"
+    volumes:
+      - axon-data:/axonserver/data
+      - axon-events:/axonserver/events
+      - axon-log:/axonserver/log
+    networks:
+      - order-network
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "5", "http://localhost:8024/actuator/health"]
+      interval: 15s
+      timeout: 7s
+      retries: 12
+      start_period: 45s
+
+  kafka:
+    image: apache/kafka:4.2.2
+    hostname: kafka
+    environment:
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT"
+      KAFKA_LISTENERS: "INTERNAL://:29092,HOST://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:29092,HOST://localhost:${KAFKA_PORT:-9092}"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - order-network
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx96m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list >/dev/null"]
+      interval: 20s
+      timeout: 10s
+      retries: 12
+      start_period: 45s
+
+  mysql:
+    image: mysql:8.4.13
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Définir MYSQL_ROOT_PASSWORD dans .env}
+      MYSQL_CUSTOMER_PASSWORD: ${MYSQL_CUSTOMER_PASSWORD:?Définir MYSQL_CUSTOMER_PASSWORD dans .env}
+      MYSQL_INVENTORY_PASSWORD: ${MYSQL_INVENTORY_PASSWORD:?Définir MYSQL_INVENTORY_PASSWORD dans .env}
+      MYSQL_ORDER_PASSWORD: ${MYSQL_ORDER_PASSWORD:?Définir MYSQL_ORDER_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./infra/mysql/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - order-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_CUSTOMER_PASSWORD}"
+          mysql --protocol=TCP --host=127.0.0.1 --user=customer_app
+          --database=customer_db --batch --skip-column-names --execute='SELECT 1' >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+
+networks:
+  order-network:
+    driver: bridge
+
+volumes:
+  axon-data:
+  axon-events:
+  axon-log:
+  kafka-data:
+  mysql-data:

@@ -13,6 +13,7 @@
 - [Structure du dépôt](#structure-du-dépôt)
 - [Q1 — Architecture technique](#q1--architecture-technique)
 - [Q2 — Diagrammes de classes](#q2--diagrammes-de-classes)
+- [Q3 — Axon Server, Kafka et MySQL](#q3--axon-server-kafka-et-mysql)
 
 ## Couverture des 11 questions
 
@@ -20,7 +21,7 @@
 | --- | --- | --- |
 | Q1 — Architecture technique | Fait | Topologie, ports, choix CQRS et Event Sourcing, socle Maven |
 | Q2 — Diagrammes de classes | Fait | Modèle métier, agrégats et messages, séquence de création |
-| Q3 — Axon Server, Kafka et MySQL | Non fait | Déploiement et vérifications d'infrastructure à venir |
+| Q3 — Axon Server, Kafka et MySQL | Fait | Compose partiel, contrôle gRPC Axon, aller-retour Kafka et isolation MySQL |
 | Q4 — Customer-Service | Non fait | Écriture, projection et lecture des clients à venir |
 | Q5 — Inventory-Service | Non fait | Catégories, produits et stock à venir |
 | Q6 — Order-Service | Non fait | Cycle de vie et validation distribuée des commandes à venir |
@@ -40,8 +41,8 @@
 | Java et Maven | JDK Oracle 21.0.2 · Maven 3.9.12, exécuté avec Java 21 |
 | Node.js et npm | Node.js 24.15.0 · npm 11.12.1 |
 | Angular CLI global | 21.2.10. Le projet frontend prévoira une CLI locale de la même série qu'Angular 22 |
-| Docker et Compose | Client Docker 29.8.0 · Docker Compose v5.5.1. Moteur Linux de Docker Desktop indisponible au relevé |
-| RAM de l'hôte | 15,65 Gio au total, 2,31 Gio libres au relevé. Mémoire allouée à Docker à mesurer à la Q3 |
+| Docker et Compose | Client et moteur Linux Docker 29.8.0 · Docker Compose v5.5.1. Moteur démarré et vérifié à la Q3 |
+| RAM | 15,65 Gio sur l'hôte, dont 2,31 Gio libres au relevé initial. Moteur Docker à 7,58 Gio lors de la Q3 |
 | Export PDF | Pandoc et LibreOffice non détectés sur le PATH ni, pour LibreOffice, à l'emplacement d'installation standard vérifié |
 
 ### Versions retenues
@@ -57,7 +58,7 @@
 | Keycloak | `quay.io/keycloak/keycloak:26.8.2` | Import du realm `order-realm` prévu à la Q10. [Conteneur Keycloak](https://www.keycloak.org/server/containers) · [Publication](https://www.keycloak.org/2026/11/keycloak-2682-released) |
 | Angular et intégration Keycloak | Angular 22.2.0 · `keycloak-angular` 22.0.0 · `keycloak-js` 26.2.5 | Angular 22 accepte Node.js 24 à partir de 24.15.0. `keycloak-angular` 22 cible Angular 22 et accepte `keycloak-js` 26. [Matrice Angular](https://angular.dev/reference/versions) · [Matrice Keycloak Angular](https://github.com/mauriciovigolo/keycloak-angular#versions) · [Adaptateur JavaScript](https://www.keycloak.org/downloads) |
 
-Les tags des images ont été vérifiés dans Docker Hub et Quay. Le démarrage des images et les échanges entre applications seront vérifiés lorsque les services correspondants seront réalisés.
+Les tags des images ont été vérifiés dans Docker Hub et Quay. Le Compose de la Q3 utilise les images épinglées d'Axon Server, Kafka et MySQL. L'image Keycloak sera démarrée à la Q10.
 
 ## Structure du dépôt
 
@@ -67,7 +68,8 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | --- | --- |
 | `pom.xml` | Parent Maven `order-management-microservices` |
 | `common-api/` | Contrats partagés. À ce stade, `ProductStatus` et `OrderStatus` |
-| `docs/img/` | Rendus des diagrammes et futures captures d'exécution |
+| `docs/img/` | Rendus des diagrammes et captures d'exécution |
+| `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Infrastructure Q3 et initialisation des schémas |
 | `customer-command/`, `customer-query/` | Écriture et lecture des clients, prévues en Q4 |
 | `inventory-command/`, `inventory-query/` | Écriture et lecture du catalogue, prévues en Q5 |
 | `order-command/`, `order-query/` | Écriture et lecture des commandes, prévues en Q6 |
@@ -378,3 +380,53 @@ sequenceDiagram
 ### Validation des diagrammes
 
 Mermaid CLI 12.2.0 a rendu les quatre diagrammes du README en PNG. Les versions rendues ont été ouvertes pour contrôler les libellés et les associations.
+
+## Q3 — Axon Server, Kafka et MySQL
+
+### Démarrage de l'infrastructure
+
+Le fichier [`docker-compose.yml`](docker-compose.yml) lance les trois conteneurs sur le réseau `order-network`. Les ports publiés écoutent sur la boucle locale de Windows. Le stockage utilise des volumes nommés pour les données, les événements et le journal Axon, les données Kafka et les données MySQL.
+
+Depuis la racine du projet, préparer `.env` à partir de [`.env.example`](.env.example) au premier lancement. Les valeurs d'exemple sont réservées au développement. Remplacer ces valeurs si l'instance est utilisée au-delà d'un essai local. Le fichier `.env` est ignoré par Git.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose config --quiet
+docker compose up -d --wait --wait-timeout 300
+docker compose ps
+```
+
+| Composant | Depuis Windows | Depuis un service Compose |
+| --- | --- | --- |
+| Console Axon Server | [localhost:8024](http://localhost:8024) | `http://axonserver:8024` |
+| Axon Server gRPC | `localhost:8124` | `axonserver:8124` |
+| Kafka | `localhost:9092` | `kafka:29092` |
+| MySQL | `localhost:3306` | `mysql:3306` |
+
+### Configuration et choix
+
+- **Axon Server** démarre en mode autonome, initialise le contexte `default` et expose une sonde HTTP sur `/actuator/health`. Le plafond de tas Java est de 256 Mio. L'Event Store réside dans le volume monté sur `/axonserver/events`. [Installation autonome Axon](https://docs.axoniq.io/axon-server-reference/v2025.2/axon-server/installation/local-installation/) · [Sondes Axon](https://docs.axoniq.io/axon-server-reference/v2025.1/axon-server/administration/monitoring/actuator-endpoints/)
+- **Kafka** cumule les rôles de broker et contrôleur en KRaft. Le listener `INTERNAL` annonce `kafka:29092` au réseau Docker et le listener `HOST` annonce `localhost:9092` aux clients Windows. Le quorum utilise `1@kafka:9093`. La réplication des topics internes est fixée à un seul nœud et le plafond de tas Java est de 384 Mio. Les topics applicatifs seront créés explicitement en Q8. [Configuration KRaft](https://kafka.apache.org/42/operations/kraft/) · [Exemples Docker d'Apache Kafka](https://github.com/apache/kafka/blob/trunk/docker/examples/README.md)
+- **MySQL** exécute [le script d'initialisation](infra/mysql/init/01-create-schemas.sh) au premier démarrage sur un volume vide. Il crée `customer_db`, `inventory_db` et `order_db` en UTF-8 (`utf8mb4`). Chaque application Query recevra les identifiants de son propre compte, respectivement `customer_app`, `inventory_app` et `order_app`. Les droits sont bornés à son schéma. [Initialisation de l'image officielle MySQL](https://github.com/docker-library/docs/blob/master/mysql/README.md#initializing-a-fresh-instance)
+
+### Résultats et captures
+
+**Compose.** `docker compose config --quiet` a validé le fichier. `docker compose up -d --wait --wait-timeout 300` a terminé avec les trois conteneurs sains. Le moteur Linux disposait de 7,58 Gio et les trois conteneurs occupaient environ 1,45 Gio au relevé `docker stats --no-stream`. La RAM libre sur Windows était de 1,36 Gio pendant la validation. La capacité à démarrer les applications ensemble reste à mesurer lors du déploiement complet.
+
+![État réel et consommation mémoire des conteneurs Axon, Kafka et MySQL](docs/img/q3-compose-ps.png)
+
+**Axon.** L'API HTTP a retourné `UP`. Le connecteur Java 2025.2.1 a ouvert six connexions gRPC avec des noms distincts dans `default`. Chaque client a enregistré un gestionnaire et reçu une commande de diagnostic. La console a affiché les six clients de test, et le dernier index d'événement lu valait `-1`. La capture des événements métier accompagnera la Q4.
+
+![Console Axon Server avec les six clients de diagnostic connectés](docs/img/q3-axon-console.png)
+
+**Kafka.** Le listener Docker a répondu à `kafka-metadata-quorum … describe --status` avec un quorum actif de leader 1. Le client Java Kafka 3.9.2 a obtenu l'adresse annoncée `localhost:9092`, publié un JSON sur `q3.validation` et relu le même message à l'offset 1 de la partition 0. Ce topic de diagnostic d'une partition conserve les messages pendant une heure.
+
+![Quorum Kafka et message JSON publié puis relu sur le topic de diagnostic](docs/img/q3-kafka-topic.png)
+
+**MySQL.** Les trois comptes ont chacun exécuté `SELECT DATABASE(), CURRENT_USER()` dans leur schéma. Les six tentatives d'accès à un schéma d'un autre domaine ont retourné l'erreur MySQL `1044`. La capture des tables de projection accompagnera les services métier.
+
+![Connexions MySQL aux trois schémas et refus des six accès croisés](docs/img/q3-mysql-schemas.png)
+
+**Redémarrage.** Après `docker compose restart`, les trois conteneurs sont redevenus sains. Le message Kafka publié avant le redémarrage a été relu à l'offset 1. Les accès et les refus MySQL ont été vérifiés de nouveau, et les six clients Axon ont réenregistré leurs gestionnaires et traité les commandes de diagnostic. Le socle Maven a également recompilé avec `mvn -o -B -ntp clean verify`.
+
+Les captures de console ont été prises avec Playwright Chromium en 1440 × 900, facteur 2. Les images de terminal rendent les sorties réelles de Docker, Kafka, MySQL et du client Kafka de diagnostic.
