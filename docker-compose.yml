@@ -1,5 +1,39 @@
 name: order-management-microservices
 
+x-spring: &spring-service
+  init: true
+  mem_limit: 512m
+  networks:
+    - order-network
+
+x-spring-environment: &spring-environment
+  SERVER_ADDRESS: "0.0.0.0"
+  CONFIG_SERVER_URL: "http://config-service:8888"
+  EUREKA_URL: "http://discovery-service:8761/eureka/"
+  OIDC_ISSUER_URI: "http://localhost:${KEYCLOAK_PORT:-8180}/realms/order-realm"
+  OIDC_JWK_SET_URI: "http://keycloak:8080/realms/order-realm/protocol/openid-connect/certs"
+  JAVA_TOOL_OPTIONS: >-
+    -Xms32m -Xmx${SPRING_MAX_HEAP:-192m} -XX:ActiveProcessorCount=2
+    -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m
+
+x-api-dependencies: &api-dependencies
+  config-service:
+    condition: service_healthy
+  discovery-service:
+    condition: service_healthy
+  keycloak:
+    condition: service_healthy
+
+x-axon-dependencies: &axon-dependencies
+  <<: *api-dependencies
+  axonserver:
+    condition: service_healthy
+
+x-query-dependencies: &query-dependencies
+  <<: *axon-dependencies
+  mysql:
+    condition: service_healthy
+
 services:
   axonserver:
     image: axoniq/axonserver:2025.2.14
@@ -111,6 +145,170 @@ services:
       retries: 18
       start_period: 50s
 
+  config-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: config-service/Dockerfile
+    environment:
+      <<: *spring-environment
+      CONFIG_REPO_LOCATION: "file:/app/config-repo/"
+      EUREKA_INSTANCE_HOST: config-service
+    ports:
+      - "127.0.0.1:${CONFIG_PORT:-8888}:8888"
+
+  discovery-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: discovery-service/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: discovery-service
+    ports:
+      - "127.0.0.1:${DISCOVERY_PORT:-8761}:8761"
+    depends_on:
+      config-service:
+        condition: service_healthy
+
+  gateway-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: gateway-service/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: gateway-service
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    depends_on: *api-dependencies
+
+  customer-command:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: customer-command/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: customer-command
+      AXON_SERVER: "axonserver:8124"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on: *axon-dependencies
+
+  customer-query:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: customer-query/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: customer-query
+      AXON_SERVER: "axonserver:8124"
+      CUSTOMER_JDBC_URL: "jdbc:mysql://mysql:3306/customer_db"
+      MYSQL_CUSTOMER_PASSWORD: "${MYSQL_CUSTOMER_PASSWORD:?Définir MYSQL_CUSTOMER_PASSWORD dans .env}"
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on: *query-dependencies
+
+  inventory-command:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: inventory-command/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: inventory-command
+      AXON_SERVER: "axonserver:8124"
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on: *axon-dependencies
+
+  inventory-query:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: inventory-query/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: inventory-query
+      AXON_SERVER: "axonserver:8124"
+      INVENTORY_JDBC_URL: "jdbc:mysql://mysql:3306/inventory_db"
+      MYSQL_INVENTORY_PASSWORD: "${MYSQL_INVENTORY_PASSWORD:?Définir MYSQL_INVENTORY_PASSWORD dans .env}"
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on: *query-dependencies
+
+  order-command:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: order-command/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: order-command
+      AXON_SERVER: "axonserver:8124"
+    ports:
+      - "127.0.0.1:8085:8085"
+    depends_on:
+      <<: *axon-dependencies
+      customer-query:
+        condition: service_healthy
+      inventory-query:
+        condition: service_healthy
+
+  order-query:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: order-query/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: order-query
+      AXON_SERVER: "axonserver:8124"
+      ORDER_JDBC_URL: "jdbc:mysql://mysql:3306/order_db"
+      MYSQL_ORDER_PASSWORD: "${MYSQL_ORDER_PASSWORD:?Définir MYSQL_ORDER_PASSWORD dans .env}"
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+    ports:
+      - "127.0.0.1:8086:8086"
+    depends_on:
+      <<: *query-dependencies
+      kafka:
+        condition: service_healthy
+
+  analytics-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: analytics-service/Dockerfile
+    environment:
+      <<: *spring-environment
+      EUREKA_INSTANCE_HOST: analytics-service
+      KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      ANALYTICS_STATE_DIR: "/app/data/analytics-streams"
+    volumes:
+      - analytics-data:/app/data/analytics-streams
+    ports:
+      - "127.0.0.1:8087:8087"
+    depends_on:
+      <<: *api-dependencies
+      kafka:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    mem_limit: 128m
+    environment:
+      PUBLIC_KEYCLOAK_URL: "http://localhost:${KEYCLOAK_PORT:-8180}"
+    networks:
+      - order-network
+    ports:
+      - "127.0.0.1:4200:8080"
+    depends_on:
+      gateway-service:
+        condition: service_healthy
+
 networks:
   order-network:
     driver: bridge
@@ -122,3 +320,4 @@ volumes:
   kafka-data:
   mysql-data:
   keycloak-data:
+  analytics-data:

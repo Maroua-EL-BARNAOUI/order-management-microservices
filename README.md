@@ -21,6 +21,7 @@
 - [Q8 — Real-Time Data Analytics](#q8--real-time-data-analytics)
 - [Q9 — Frontend Angular](#q9--frontend-angular)
 - [Q10 — Sécurité OAuth2 et OIDC](#q10--sécurité-oauth2-et-oidc)
+- [Q11 — Déploiement Docker](#q11--déploiement-docker)
 
 ## Couverture des 11 questions
 
@@ -36,7 +37,7 @@
 | Q8 — Real-Time Data Analytics | Fait | Fenêtres Kafka Streams de 5 s, flux SSE, historique REST et reprise de publication vérifiés |
 | Q9 — Frontend Angular | Fait | Parcours Keycloak, écrans métier et tableau de bord SSE testés en navigateur avec les deux rôles |
 | Q10 — Sécurité OAuth2 / OIDC | Fait | Realm Keycloak, connexion PKCE, contrôle des rôles et validation JWT locale et dans un Gateway Docker |
-| Q11 — Déploiement Docker | Non fait | Dockerfiles et Compose complet à venir |
+| Q11 — Déploiement Docker | Fait | 15 conteneurs sains et parcours métier, JWT et SSE reproduits dans Docker |
 
 ## Prérequis et versions
 
@@ -79,7 +80,7 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | `common-api/` | Contrats partagés des clients, du catalogue et des commandes |
 | `security-support/` | Conversion des rôles du JWT et règles HTTP communes aux API servlet |
 | `docs/img/` | Rendus des diagrammes et captures d'exécution |
-| `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Infrastructure Q3 et initialisation des schémas |
+| `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Orchestration locale et initialisation des schémas |
 | `infra/keycloak/` | Realm OIDC de développement et comptes de démonstration |
 | `customer-command/`, `customer-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des clients |
 | `inventory-command/`, `inventory-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture du catalogue |
@@ -921,3 +922,65 @@ OIDC_JWK_SET_URI=http://keycloak:8080/realms/order-realm/protocol/openid-connect
 ![Résultats des appels via le Gateway et directement sur les applications, sans jeton et selon le rôle](docs/img/q10-api-access.png)
 
 ![Contrôle des JWT par un Gateway conteneurisé avec un issuer public et une URL JWKS interne](docs/img/q10-docker-jwks.png)
+
+## Q11 — Déploiement Docker
+
+### Construction des images
+
+Chaque application a un Dockerfile multi-stage. Les dix images Spring utilisent Maven 3.9.12 pour empaqueter le réacteur, puis copient le JAR de l'application dans une image Eclipse Temurin Java 21. Les Dockerfiles partagent les étapes Maven et son cache BuildKit. L'image Angular utilise Node.js 24.15.0, `npm ci` puis `npm run build`. Nginx 1.28 sert le résultat statique. Les images de base sont épinglées par digest. Les applications Spring tournent avec l'UID `10001`, Nginx avec l'UID `101`. [Builds multi-stage Docker](https://docs.docker.com/build/building/multi-stage/)
+
+### Orchestration et réseau
+
+`docker-compose.yml` déclare les quatre composants d'infrastructure, les dix applications Spring et le frontend. Les conteneurs communiquent par leurs noms de service sur `order-network`. Les ports de développement sont publiés sur `127.0.0.1`. Les dépendances de démarrage utilisent `condition: service_healthy`. Au premier lancement, Config lit les fichiers natifs embarqués dans son image, puis Eureka charge sa configuration auprès de Config. Les clients obtiennent leur configuration et s'enregistrent en annonçant leur nom DNS Docker. [Ordre de démarrage Compose](https://docs.docker.com/compose/how-tos/startup-order/)
+
+```yaml
+depends_on:
+  config-service:
+    condition: service_healthy
+  discovery-service:
+    condition: service_healthy
+  keycloak:
+    condition: service_healthy
+```
+
+Les volumes nommés conservent le stockage Axon, Kafka, les trois schémas MySQL, le realm Keycloak et les stores locaux Kafka Streams. L'initialisation MySQL s'applique à la création du volume. Les mots de passe des comptes MySQL doivent correspondre à ceux avec lesquels ce volume a été initialisé. Le tas des JVM Spring est plafonné par `SPRING_MAX_HEAP`, à 192 Mio par défaut. Les JVM Axon, Kafka et Keycloak ont leurs propres plafonds.
+
+L'interface servie par Nginx utilise un `config.json` adapté au conteneur. Le chemin `/api/` est transmis au Gateway avec l'en-tête `Authorization`. La mise en tampon de la réponse est désactivée pour que les événements SSE arrivent au navigateur au fil de l'eau. Keycloak fournit les jetons depuis l'URL publique `http://localhost:8180` et les Resource Servers vérifient leurs signatures via le DNS interne `keycloak:8080`.
+
+### Comment lancer le projet
+
+Depuis la racine, copier `.env.example` vers `.env` si celui-ci n'existe pas et renseigner les mots de passe de développement. Libérer les ports occupés par un démarrage local des applications Spring ou par `ng serve`. Pour déployer les images et démarrer l'ensemble des services, exécuter la commande suivante.
+
+```powershell
+docker compose up -d --build
+```
+
+`docker compose ps` permet de suivre l'état des services. Utiliser `docker compose stop` pour les arrêter en conservant leurs données.
+
+| Interface ou API | URL locale par défaut |
+| --- | --- |
+| Portail Angular | [localhost:4200](http://localhost:4200/) |
+| Gateway | [localhost:8080/actuator/health](http://localhost:8080/actuator/health) |
+| Console Keycloak | [localhost:8180/admin/](http://localhost:8180/admin/) |
+| Tableau Eureka | [localhost:8761](http://localhost:8761/) |
+| Dépôt Config natif | [localhost:8888/gateway-service/default](http://localhost:8888/gateway-service/default) |
+| Console Axon Server | [localhost:8024](http://localhost:8024/) |
+| Swagger Customer Query | [localhost:8082/swagger-ui/index.html](http://localhost:8082/swagger-ui/index.html) |
+| Analytics | [localhost:8087/actuator/health](http://localhost:8087/actuator/health) |
+
+Le port frontal `4200` correspond aux redirections enregistrées dans le realm de développement. Les autres ports publics configurables sont listés dans `.env.example`. Pour exécuter les applications directement sur l'hôte, suivre l'ordre des Q7, Q8, Q10 et Q9. Dans ce mode, Angular appelle le port public du Gateway.
+
+### Validation et captures
+
+- `docker compose config --quiet` a validé le manifeste et les onze images d'application ont été construites. `docker compose up -d --build --wait --wait-timeout 270` a démarré la pile avec **15 conteneurs sains**. Les volumes d'infrastructure des questions précédentes ont été réutilisés. Eureka a affiché neuf clients `UP`. Les UID `10001` pour le Gateway et `101` pour Nginx ont été vérifiés dans les conteneurs.
+- Le test a utilisé un hôte Windows avec 15,65 Gio et une limite Docker de 7,58 Gio. Le relevé effectué après le démarrage indiquait 0,84 Gio libres sur l'hôte. La pile entière a été validée avec un plafond de 192 Mio pour chaque tas Spring. `mvn clean verify` a réussi avec 42 tests et `ng build` a réussi à l'intérieur du build Docker.
+- Le scénario via le Gateway conteneurisé a donné `401` sans jeton, `403` lorsqu'un `USER` a tenté des écritures d'administration, `201` pour les créations autorisées et `204` pour l'activation par `ADMIN`. La projection a confirmé un montant de 34,35. Les quatre refus métier de la Q10 ont été reproduits.
+- Les essais Chromium sur l'interface servie par Nginx ont confirmé les connexions et les gardes des deux rôles, le total projeté d'une commande à 37,50, son activation et la mise à jour d'une fenêtre Analytics par SSE sans rechargement.
+
+![Les quinze conteneurs sains et les contrôles d'exécution locale](docs/img/q11-docker-ps.png)
+
+![Parcours JWT et réponses des API depuis le Gateway conteneurisé](docs/img/q11-docker-api.png)
+
+![Commande activée dans l'interface Angular servie par Nginx](docs/img/q11-commande-admin.png)
+
+![Fenêtres Kafka reçues et affichées en direct depuis Docker](docs/img/q11-analytics-live.png)
