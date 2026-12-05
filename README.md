@@ -19,6 +19,7 @@
 - [Q6 — Order-Service](#q6--order-service)
 - [Q7 — Config, Eureka et Gateway](#q7--config-eureka-et-gateway)
 - [Q8 — Real-Time Data Analytics](#q8--real-time-data-analytics)
+- [Q10 — Sécurité OAuth2 et OIDC](#q10--sécurité-oauth2-et-oidc)
 
 ## Couverture des 11 questions
 
@@ -33,7 +34,7 @@
 | Q7 — Config, Eureka et Gateway | Fait | Configuration native des neuf applications, huit clients Eureka, six routes et parcours HTTP vérifiés |
 | Q8 — Real-Time Data Analytics | Fait | Fenêtres Kafka Streams de 5 s, flux SSE, historique REST et reprise de publication vérifiés |
 | Q9 — Frontend Angular | Non fait | Interface de gestion et tableau de bord à venir |
-| Q10 — Sécurité OAuth2 / OIDC | Non fait | Realm Keycloak et validation JWT à venir |
+| Q10 — Sécurité OAuth2 / OIDC | Fait | Realm Keycloak, connexion PKCE, contrôle des rôles et validation JWT locale et dans un Gateway Docker |
 | Q11 — Déploiement Docker | Non fait | Dockerfiles et Compose complet à venir |
 
 ## Prérequis et versions
@@ -60,11 +61,11 @@
 | Axon Server | `axoniq/axonserver:2025.2.14` | Série LTS. Instance autonome en développement. [Versions Axon Server](https://docs.axoniq.io/axon-server-reference/v2025.2/release-notes/) |
 | Kafka Broker et Streams | `apache/kafka:4.2.2` · Streams 3.9.2 | Le broker 4.2 fonctionne en KRaft. Spring Boot 3.5.16 gère les bibliothèques Kafka 3.9.2. Leurs versions d'API sont négociées avec le broker. [Apache Kafka](https://kafka.apache.org/42/getting-started/upgrade/) · [Dépendances Spring Boot](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html) |
 | MySQL | `mysql:8.4.13` · Connector/J 9.7.0 | Serveur 8.4 LTS. Le pilote géré par Spring Boot prend en charge MySQL 8.0 et supérieur. [Notes MySQL 8.4](https://dev.mysql.com/doc/relnotes/mysql/8.4/en/) · [Connector/J](https://dev.mysql.com/doc/relnotes/connector-j/en/news-9-7-0.html) |
-| Keycloak | `quay.io/keycloak/keycloak:26.8.2` | Import du realm `order-realm` prévu à la Q10. [Conteneur Keycloak](https://www.keycloak.org/server/containers) · [Publication](https://www.keycloak.org/2026/11/keycloak-2682-released) |
+| Keycloak | `quay.io/keycloak/keycloak:26.8.2` | Import automatique du realm `order-realm` à la Q10. [Conteneur Keycloak](https://www.keycloak.org/server/containers) · [Publication](https://www.keycloak.org/2026/11/keycloak-2682-released) |
 | Angular et intégration Keycloak | Angular 22.2.0 · `keycloak-angular` 22.0.0 · `keycloak-js` 26.2.5 | Angular 22 accepte Node.js 24 à partir de 24.15.0. `keycloak-angular` 22 cible Angular 22 et accepte `keycloak-js` 26. [Matrice Angular](https://angular.dev/reference/versions) · [Matrice Keycloak Angular](https://github.com/mauriciovigolo/keycloak-angular#versions) · [Adaptateur JavaScript](https://www.keycloak.org/downloads) |
 | Springdoc OpenAPI | 2.10.1 | Swagger UI pour les services Spring MVC sous Spring Boot 3.5. [Matrice Springdoc](https://springdoc.org/v2/) |
 
-Les tags des images ont été vérifiés dans Docker Hub et Quay. Le Compose de la Q3 utilise les images épinglées d'Axon Server, Kafka et MySQL. L'image Keycloak sera démarrée à la Q10.
+Les tags des images ont été vérifiés dans Docker Hub et Quay. Le Compose utilise les images épinglées d'Axon Server, Kafka, MySQL et Keycloak.
 
 ## Structure du dépôt
 
@@ -74,8 +75,10 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | --- | --- |
 | `pom.xml` | Parent Maven `order-management-microservices` |
 | `common-api/` | Contrats partagés des clients, du catalogue et des commandes |
+| `security-support/` | Conversion des rôles du JWT et règles HTTP communes aux API servlet |
 | `docs/img/` | Rendus des diagrammes et captures d'exécution |
 | `docker-compose.yml`, `.env.example`, `infra/mysql/init/` | Infrastructure Q3 et initialisation des schémas |
+| `infra/keycloak/` | Realm OIDC de développement et comptes de démonstration |
 | `customer-command/`, `customer-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des clients |
 | `inventory-command/`, `inventory-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture du catalogue |
 | `order-command/`, `order-query/` | Deux applications Spring Boot autonomes pour l'écriture et la lecture des commandes |
@@ -705,6 +708,8 @@ docker compose up -d --wait axonserver mysql
 mvn -B -ntp clean verify
 ```
 
+Pour utiliser les API authentifiées, démarrer également [Keycloak](#realm-et-comptes-de-développement).
+
 Lancer chaque JAR depuis la racine dans un terminal distinct, dans cet ordre. Vérifier le premier lien de chaque ligne avant de démarrer le service suivant.
 
 | Service | Commande PowerShell | Vérification |
@@ -767,17 +772,17 @@ docker compose up -d --wait kafka
 java -jar .\analytics-service\target\analytics-service-0.1.0-SNAPSHOT.jar
 ```
 
-`KAFKA_BOOTSTRAP_SERVERS` surcharge l'adresse Kafka pour Analytics et Order Query. `ANALYTICS_STATE_DIR` permet de déplacer l'état local de Streams. Attendre [la santé de la topologie](http://localhost:8087/actuator/health) et la présence d'Analytics dans [Eureka](http://localhost:8761/). Connecter le flux SSE dans un second terminal.
+`KAFKA_BOOTSTRAP_SERVERS` surcharge l'adresse Kafka pour Analytics et Order Query. `ANALYTICS_STATE_DIR` permet de déplacer l'état local de Streams. Attendre [la santé de la topologie](http://localhost:8087/actuator/health) et la présence d'Analytics dans [Eureka](http://localhost:8761/). Connecter le flux SSE dans un second terminal et placer un jeton d'accès d'une session `USER` ou `ADMIN` dans la variable d'environnement `ORDER_API_TOKEN` des terminaux d'essai.
 
 ```powershell
-curl.exe -N http://localhost:8080/api/query/analytics/stream
+curl.exe -N -H "Authorization: Bearer $env:ORDER_API_TOKEN" http://localhost:8080/api/query/analytics/stream
 ```
 
 Utiliser l'identifiant d'un client et celui d'un produit disponible. Le générateur appelle l'API de création et affiche les UUID renvoyés. Adapter les variables aux données de test existantes.
 
 ```powershell
 .\scripts\New-AnalyticsOrders.ps1 -CustomerId $customerId -ProductId $productId -Count 12 -DelayMilliseconds 1200
-Invoke-RestMethod 'http://localhost:8080/api/query/analytics/windows?limit=20'
+Invoke-RestMethod 'http://localhost:8080/api/query/analytics/windows?limit=20' -Headers @{ Authorization = "Bearer $env:ORDER_API_TOKEN" }
 ```
 
 ### Validation et captures
@@ -792,3 +797,65 @@ Invoke-RestMethod 'http://localhost:8080/api/query/analytics/windows?limit=20'
 ![Messages SSE et réponses REST correspondant aux mêmes fenêtres](docs/img/q8-sse-rest.png)
 
 ![Message conservé dans la file MySQL pendant la panne puis publié après reprise de Kafka](docs/img/q8-outbox-retry.png)
+
+## Q10 — Sécurité OAuth2 et OIDC
+
+### Realm et comptes de développement
+
+Le conteneur Keycloak 26.8.2 importe `infra/keycloak/order-realm-realm.json`. Le client public `order-angular` utilise Authorization Code et PKCE `S256`. L'origine autorisée est `http://localhost:4200` et les redirections sont limitées à `http://localhost:4200/*`. Le flux direct par mot de passe est désactivé. Un mapper ajoute l'audience `order-api` aux jetons d'accès. [Import de realm Keycloak](https://www.keycloak.org/server/importExport) · [Configuration des clients OIDC](https://www.keycloak.org/docs/latest/server_admin/index.html)
+
+| Compte fictif | Mot de passe de démonstration | Rôles du realm |
+| --- | --- | --- |
+| `admin1` | `Dev-Admin1-Q10!` | `ADMIN`, `USER` |
+| `user1` | `Dev-User1-Q10!` | `USER` |
+
+Ces deux mots de passe appartiennent au realm de développement versionné. Pour ouvrir la console d'administration Keycloak, renseigner `KEYCLOAK_ADMIN_USER` et `KEYCLOAK_ADMIN_PASSWORD` dans `.env` à partir de `.env.example`. Le compte de la console appartient au realm `master`.
+
+```powershell
+docker compose up -d --wait keycloak
+```
+
+[Console Keycloak](http://localhost:8180/admin/) · [Configuration OIDC du realm](http://localhost:8180/realms/order-realm/.well-known/openid-configuration)
+
+### Règles d'accès
+
+Le Gateway WebFlux et les applications servlet valident la signature, l'issuer, l'audience et les dates du JWT. Le `JwtAuthenticationConverter` dans `security-support` convertit les valeurs de `realm_access.roles` en autorités Spring `ROLE_*`. Le Gateway transmet l'en-tête `Authorization` aux API, qui appliquent leurs propres règles. Les routes d'erreur et les retours asynchrones Spring MVC conservent les réponses des API métier. [Resource Server Servlet](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html) · [Resource Server WebFlux](https://docs.spring.io/spring-security/reference/6.5/reactive/oauth2/resource-server/jwt.html)
+
+| Opération | `ADMIN` | `USER` |
+| --- | :---: | :---: |
+| Lire clients, catégories, produits, commandes et résultats Analytics | Oui | Oui |
+| Créer une commande avec `POST /api/command/orders` | Oui | Oui |
+| Modifier des commandes, les abandonner, gérer clients, catégories ou produits | Oui | 403 |
+| Accéder aux endpoints Actuator exposés, hors santé | Oui | 403 |
+
+Un appel à une API protégée sans JWT reçoit `401`. La santé Actuator, la documentation Swagger locale et les prérequêtes CORS restent accessibles pour le démarrage et le développement. Le téléchargement de configuration et le protocole d'enregistrement Eureka restent disponibles sur le réseau technique. En exécution locale, Config et Eureka écoutent sur la boucle locale. Les fichiers distribués utilisent des références aux variables d'environnement pour les mots de passe MySQL.
+
+### Issuer public et JWKS interne
+
+En local, la valeur d'issuer et les clés de signature sont accessibles via `localhost:8180`. Dans Docker, Keycloak conserve cet issuer public avec `KC_HOSTNAME`. Le Gateway et les autres Resource Servers peuvent récupérer les clés via le nom DNS `keycloak` du réseau Docker.
+
+```dotenv
+OIDC_ISSUER_URI=http://localhost:8180/realms/order-realm
+OIDC_JWK_SET_URI=http://keycloak:8080/realms/order-realm/protocol/openid-connect/certs
+```
+
+`OIDC_JWK_SET_URI` utilise par défaut la valeur dérivée de `OIDC_ISSUER_URI` pour les JVM locales. Dans un conteneur, définir explicitement l'URL interne des clés ci-dessus. En cas de changement du port publié, ajuster `KEYCLOAK_PORT`, `OIDC_ISSUER_URI` et la configuration frontend. [Hostname de Keycloak](https://www.keycloak.org/server/hostname)
+
+### Validation et captures
+
+- `mvn clean verify` a réussi le 5 décembre 2026 avec 42 tests. Les six nouveaux `@WebMvcTest` passent par le filtre JWT et le convertisseur de rôles avec un `JwtDecoder` simulé. Ils vérifient les écritures Customer et Order, la création par `USER`, et le refus de changer le statut ou d'abandonner en `USER`.
+- Deux sessions Chromium ont exécuté Authorization Code avec PKCE `S256` et obtenu de vrais JWT Keycloak pour `admin1` et `user1`. L'issuer, l'audience et les rôles ont été vérifiés. Via le Gateway, `admin1` a créé un client, une catégorie et un produit. `user1` a lu les projections et créé une commande de 34,35. Seul `admin1` a pu faire passer son statut à `ACTIVATED`. Les refus métier ont été reproduits pour un client inconnu (`400`), un stock insuffisant (`409`), une remise invalide (`400`) et une transition interdite (`409`).
+- Les sept API ont chacune renvoyé `401` en accès direct anonyme. Elles ont aussi vérifié le rôle `USER` lors des appels directs. Le flux SSE a renvoyé `401` sans jeton et `200` avec le jeton de `user1`, suivi d'un premier message. La prérequête CORS Angular a répondu `200`.
+- Un Gateway de test a été lancé dans un conteneur sur le réseau de Keycloak, avec ses services de découverte et de configuration désactivés pour cet essai. `/actuator/info` a renvoyé `401` sans jeton, `403` pour `user1` et `200` pour `admin1`, en conservant l'issuer public et en récupérant les JWKS sur `http://keycloak:8080`. Le déploiement Compose complet relève de la Q11.
+
+![Paramètres du realm order-realm dans la console Keycloak](docs/img/q10-keycloak-realm.png)
+
+![Client order-angular enregistré dans Keycloak](docs/img/q10-keycloak-client.png)
+
+![Rôles ADMIN et USER importés dans le realm](docs/img/q10-keycloak-roles.png)
+
+![Comptes de démonstration admin1 et user1 dans le realm](docs/img/q10-keycloak-users.png)
+
+![Résultats des appels via le Gateway et directement sur les applications, sans jeton et selon le rôle](docs/img/q10-api-access.png)
+
+![Contrôle des JWT par un Gateway conteneurisé avec un issuer public et une URL JWKS interne](docs/img/q10-docker-jwks.png)

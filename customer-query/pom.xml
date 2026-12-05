@@ -16,6 +16,10 @@
     <dependencies>
         <dependency>
             <groupId>ma.enset.ordermanagement</groupId>
+            <artifactId>security-support</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>ma.enset.ordermanagement</groupId>
             <artifactId>common-api</artifactId>
         </dependency>
         <dependency>

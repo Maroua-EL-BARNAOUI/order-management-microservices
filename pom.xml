@@ -19,6 +19,7 @@
 
     <modules>
         <module>common-api</module>
+        <module>security-support</module>
         <module>customer-command</module>
         <module>customer-query</module>
         <module>inventory-command</module>
@@ -57,6 +58,11 @@
             <dependency>
                 <groupId>ma.enset.ordermanagement</groupId>
                 <artifactId>common-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ma.enset.ordermanagement</groupId>
+                <artifactId>security-support</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
