@@ -19,6 +19,7 @@
 - [Q6 — Order-Service](#q6--order-service)
 - [Q7 — Config, Eureka et Gateway](#q7--config-eureka-et-gateway)
 - [Q8 — Real-Time Data Analytics](#q8--real-time-data-analytics)
+- [Q9 — Frontend Angular](#q9--frontend-angular)
 - [Q10 — Sécurité OAuth2 et OIDC](#q10--sécurité-oauth2-et-oidc)
 
 ## Couverture des 11 questions
@@ -33,7 +34,7 @@
 | Q6 — Order-Service | Fait | Création et cycle de vie, requêtes Axon, projection des lignes et 14 tests d'agrégat |
 | Q7 — Config, Eureka et Gateway | Fait | Configuration native des neuf applications, huit clients Eureka, six routes et parcours HTTP vérifiés |
 | Q8 — Real-Time Data Analytics | Fait | Fenêtres Kafka Streams de 5 s, flux SSE, historique REST et reprise de publication vérifiés |
-| Q9 — Frontend Angular | Non fait | Interface de gestion et tableau de bord à venir |
+| Q9 — Frontend Angular | Fait | Parcours Keycloak, écrans métier et tableau de bord SSE testés en navigateur avec les deux rôles |
 | Q10 — Sécurité OAuth2 / OIDC | Fait | Realm Keycloak, connexion PKCE, contrôle des rôles et validation JWT locale et dans un Gateway Docker |
 | Q11 — Déploiement Docker | Non fait | Dockerfiles et Compose complet à venir |
 
@@ -46,7 +47,7 @@
 | Système | Windows 11 x64, build 26300 |
 | Java et Maven | JDK Oracle 21.0.2 · Maven 3.9.12, exécuté avec Java 21 |
 | Node.js et npm | Node.js 24.15.0 · npm 11.12.1 |
-| Angular CLI global | 21.2.10. Le projet frontend prévoira une CLI locale de la même série qu'Angular 22 |
+| Angular CLI | 21.2.10 globalement. Le frontend utilise sa CLI locale 22.2.0 |
 | Docker et Compose | Client et moteur Linux Docker 29.8.0 · Docker Compose v5.5.1. Moteur démarré et vérifié à la Q3 |
 | RAM | 15,65 Gio sur l'hôte, dont 2,31 Gio libres au relevé initial. Moteur Docker à 7,58 Gio lors de la Q3 |
 | Export PDF | Pandoc et LibreOffice non détectés sur le PATH ni, pour LibreOffice, à l'emplacement d'installation standard vérifié |
@@ -63,6 +64,7 @@
 | MySQL | `mysql:8.4.13` · Connector/J 9.7.0 | Serveur 8.4 LTS. Le pilote géré par Spring Boot prend en charge MySQL 8.0 et supérieur. [Notes MySQL 8.4](https://dev.mysql.com/doc/relnotes/mysql/8.4/en/) · [Connector/J](https://dev.mysql.com/doc/relnotes/connector-j/en/news-9-7-0.html) |
 | Keycloak | `quay.io/keycloak/keycloak:26.8.2` | Import automatique du realm `order-realm` à la Q10. [Conteneur Keycloak](https://www.keycloak.org/server/containers) · [Publication](https://www.keycloak.org/2026/11/keycloak-2682-released) |
 | Angular et intégration Keycloak | Angular 22.2.0 · `keycloak-angular` 22.0.0 · `keycloak-js` 26.2.5 | Angular 22 accepte Node.js 24 à partir de 24.15.0. `keycloak-angular` 22 cible Angular 22 et accepte `keycloak-js` 26. [Matrice Angular](https://angular.dev/reference/versions) · [Matrice Keycloak Angular](https://github.com/mauriciovigolo/keycloak-angular#versions) · [Adaptateur JavaScript](https://www.keycloak.org/downloads) |
+| Graphique Analytics | Chart.js 4.5.1 | Chargé avec la route Analytics. [Intégration Chart.js](https://www.chartjs.org/docs/latest/getting-started/integration.html) |
 | Springdoc OpenAPI | 2.10.1 | Swagger UI pour les services Spring MVC sous Spring Boot 3.5. [Matrice Springdoc](https://springdoc.org/v2/) |
 
 Les tags des images ont été vérifiés dans Docker Hub et Quay. Le Compose utilise les images épinglées d'Axon Server, Kafka, MySQL et Keycloak.
@@ -85,7 +87,7 @@ Le répertoire de travail est la racine du monorepo. Le POM parent fixe Java et 
 | `config-service/`, `discovery-service/`, `gateway-service/` | Configuration native, découverte Eureka et routage HTTP |
 | `config-repo/` | Configuration Spring commune et fichiers propres à chaque application |
 | `analytics-service/`, `scripts/New-AnalyticsOrders.ps1` | Agrégation par fenêtres, API REST et SSE, générateur de commandes de démonstration |
-| `frontend/` | Application Angular, prévue en Q9 |
+| `frontend/` | Application Angular, écrans métier, accès Keycloak et tableau de bord Analytics |
 
 ## Q1 — Architecture technique
 
@@ -790,13 +792,73 @@ Invoke-RestMethod 'http://localhost:8080/api/query/analytics/windows?limit=20' -
 - `mvn clean verify` a réussi avec 36 tests. `TopologyTestDriver` a vérifié le calcul exact des montants, la frontière à cinq secondes, la déduplication, la mise à jour d'une fenêtre par une arrivée tardive admissible et le rejet d'un événement hors délai de grâce.
 - Dix commandes à 35,82, toutes créées via le Gateway sur le port `8080`, ont donné trois fenêtres de 4, 5 et 1 commandes, soit 143,28, 179,10 et 35,82. Les mêmes résultats ont été lus sur `orders.analytics.windows`, en SSE et dans la réponse REST. Une limite de 61 a renvoyé `400`.
 - Pendant l'arrêt du broker Kafka, une nouvelle commande a reçu `201` et sa projection était disponible avec un message en attente dans `order_outbox`. Après redémarrage du broker, cette entrée a été retirée et la fenêtre attendue est apparue. Après un redémarrage distinct d'Analytics, les quatre fenêtres REST d'avant l'arrêt ont été retrouvées à l'identique.
-- Kafka Streams a signalé sous Windows qu'il ne pouvait pas modifier les permissions de son répertoire d'état. Les stores se sont ouverts et la topologie a atteint l'état `RUNNING`. Le relevé après redémarrage indiquait 0,59 Gio libres sur l'hôte avec huit applications Spring et les trois conteneurs d'infrastructure. Le dashboard Angular reste à valider en Q9.
+- Kafka Streams a signalé sous Windows qu'il ne pouvait pas modifier les permissions de son répertoire d'état. Les stores se sont ouverts et la topologie a atteint l'état `RUNNING`. Le relevé après redémarrage indiquait 0,59 Gio libres sur l'hôte avec huit applications Spring et les trois conteneurs d'infrastructure. Le tableau de bord est testé en [Q9](#q9--frontend-angular).
 
 ![Topics Kafka et messages JSON lus après le scénario de création](docs/img/q8-kafka-topics.png)
 
 ![Messages SSE et réponses REST correspondant aux mêmes fenêtres](docs/img/q8-sse-rest.png)
 
 ![Message conservé dans la file MySQL pendant la panne puis publié après reprise de Kafka](docs/img/q8-outbox-retry.png)
+
+## Q9 — Frontend Angular
+
+### Écrans et accès
+
+Les routes Angular chargent les écrans à la demande. Le navigateur appelle le Gateway sur le port `8080`. La barre de navigation affiche le compte et son rôle et donne accès à la connexion et à la déconnexion via Keycloak.
+
+| Écran | Opérations disponibles |
+| --- | --- |
+| Clients | Liste et recherche. Création et modification pour `ADMIN` |
+| Catalogue | Catégories, produits et filtre. Création des catégories, création et mise à jour des produits, du stock et de l'état pour `ADMIN` |
+| Commandes | Liste, filtre par statut, détail et création avec plusieurs lignes. Changement de statut pour `ADMIN` |
+| Analytics | Compteur et total pour la dernière fenêtre, graphique et historique des fenêtres de 5 s |
+
+`provideKeycloak` initialise la session OIDC avec PKCE `S256`. La garde `accessGuard` exige `ADMIN` ou `USER` pour les écrans métier, et `ADMIN` pour les routes d'ajout de clients et de catalogue. L'intercepteur HTTP ajoute le jeton uniquement aux appels API du Gateway et demande son renouvellement à Keycloak si l'expiration approche. Les API continuent d'appliquer les autorisations côté serveur. [Keycloak Angular](https://github.com/mauriciovigolo/keycloak-angular) · [Adaptateur Keycloak JavaScript](https://www.keycloak.org/securing-apps/javascript-adapter)
+
+```typescript
+provideKeycloak({
+  config: { url: config.keycloakUrl, realm: config.realm, clientId: config.clientId },
+  initOptions: { onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false },
+})
+```
+
+Après une écriture, le formulaire attend que Query restitue la donnée avant d'afficher la confirmation. Le total affiché pendant la saisie d'une commande est une estimation. L'écran détail utilise le total, les quantités, les prix et les remises de la projection Order Query.
+
+### Tableau de bord en temps réel
+
+Analytics charge les 20 fenêtres les plus récentes en REST, puis ouvre le flux `text/event-stream` avec `fetch` pour transmettre l'en-tête `Authorization`. Un événement `window` met à jour la ligne et le point du graphique identifiés par `windowStart`. L'écran tente une reconnexion après une interruption et ferme le flux à la navigation. Les heures des fenêtres sont affichées en UTC.
+
+### Démarrage local
+
+Démarrer les applications des Q7 et Q8 et le conteneur Keycloak de la Q10. Dans `frontend/`, exécuter les commandes suivantes avec Node.js 24.15.0.
+
+```powershell
+npm ci
+npm run build
+npm start
+```
+
+Ouvrir [Order Management](http://localhost:4200) et utiliser l'un des [comptes fictifs de développement](#realm-et-comptes-de-développement). Le fichier `frontend/public/config.json` contient les adresses publiques du Gateway et de Keycloak, le realm et l'identifiant du client OIDC. Le navigateur charge ce fichier au démarrage.
+
+### Validation et captures
+
+- `npm run build` a terminé `ng build` avec Angular CLI 22.2.0. Playwright a exercé l'application dans Chromium à 1440 × 900, avec un facteur d'échelle de 2, via les API réelles et les deux comptes Keycloak.
+- `admin1` a créé et modifié un client, créé une catégorie et un produit, puis ajusté le stock de 0 à 12. Une commande à 37,50 a été créée et activée. `user1` a consulté les écrans et créé sa propre commande. L'ouverture directe des deux routes réservées aux formulaires d'administration a affiché « Accès refusé » et le changement de statut était absent du détail en vue `USER`.
+- Une fenêtre du tableau de bord `USER` s'est mise à jour pendant la création de commandes dans la session `ADMIN`, sans rechargement du tableau de bord. La déconnexion de `user1` a ramené l'utilisateur à l'accueil et l'accès direct à une route privée l'a redirigé de nouveau.
+
+![Écran Keycloak ouvert par la connexion Angular](docs/img/q9-keycloak-login.png)
+
+![Répertoire des clients avec les actions de la vue ADMIN](docs/img/q9-clients-admin.png)
+
+![Même répertoire consulté avec le rôle USER](docs/img/q9-clients-user.png)
+
+![Produits et catégories remontés par Inventory Query](docs/img/q9-catalogue.png)
+
+![Formulaire de création d'une commande avec produit, quantité, remise et total estimé](docs/img/q9-commande-creation.png)
+
+![Détail de la commande et formulaire de statut après activation](docs/img/q9-commande-admin.png)
+
+![Graphique Analytics et fenêtres mises à jour en SSE](docs/img/q9-analytics-live.png)
 
 ## Q10 — Sécurité OAuth2 et OIDC
 
